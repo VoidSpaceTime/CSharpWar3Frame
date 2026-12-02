@@ -62,12 +62,15 @@ internal static class Program
         JassVmNativeArgsRegression.Register(tests);
         NativeBridgeCompletionRegression.Register(tests);
         RuntimeCorrectnessRegression.Register(tests);
+        HandleRefFastcallRegression.Register(tests);
+        StartupRegression.Register(tests);
     }
 
     private static async Task<int> RunChild(string mode)
     {
         if (mode == "wait") { await Task.Delay(Timeout.Infinite); return 0; }
         if (mode == "failure") { Console.Error.Write("controlled failure"); return 17; }
+        if (mode == "handle-ref") return HandleRefFastcallRegression.Child();
         if (mode == "flood")
         {
             for (var i = 0; i < 256; i++) Console.Out.Write(new string('o', 4096));

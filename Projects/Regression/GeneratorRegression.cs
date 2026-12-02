@@ -14,13 +14,15 @@ internal static class GeneratorRegression
         tests.Add(new("generator", "source-diagnostics", Diagnostics));
         tests.Add(new("generator", "real-project-templates", RealTemplates));
         tests.Add(new("generator", "framework-global-system-order", FrameworkSystems));
+        tests.Add(new("generator", "aot-schema-registration", AotSchema));
     }
 
     private static (Compilation Compilation, GeneratorDriverRunResult Result) Generate(params string[] sources)
     {
         var compilation = CompilationTest.Create(sources);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new UnitTemplateGenerator().AsSourceGenerator(), new SystemGenerator().AsSourceGenerator()],
+            [new UnitTemplateGenerator().AsSourceGenerator(), new SystemGenerator().AsSourceGenerator(),
+             new SchemaRegistrationGenerator().AsSourceGenerator()],
             parseOptions: CompilationTest.ParseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         return (output, driver.GetRunResult());
@@ -81,6 +83,7 @@ internal static class GeneratorRegression
                 public static partial class Game {
                     private static readonly RecordingRoot Root = new();
                     static partial void RegisterGeneratedSystems();
+                    static partial void RegisterGeneratedSchema();
                     public static string[] Register() { RegisterGeneratedSystems(); return Root.Calls.ToArray(); }
                 }
                 public class RecordingRoot {
@@ -114,10 +117,31 @@ internal static class GeneratorRegression
             public class InvalidSystem {}
             """).ToArray());
         Check.That(invalid.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource), "invalid framework system diagnosed at source");
+        var schema = result.GeneratedTrees.Select(t => t.ToString()).Single(t => t.Contains("RegisterGeneratedSchema"));
+        Check.That(schema.Split("CreateSchema").Length - 1 == 1, "framework creates schema exactly once");
     }
 
-    private static void Diagnostics()
+    /// <summary>AOT schema 清单：组件/标签/链接组件分类正确，消费者不得创建 schema。</summary>
+    private static void AotSchema()
     {
+        const string source = """
+            using Friflo.Engine.ECS;
+            namespace Demo {
+                public struct Health : IComponent { public int value; }
+                public struct Stunned : ITag { }
+                public struct Owner : ILinkComponent { public Entity entity; public Entity GetIndexedValue() => entity; }
+            }
+            """;
+        var (_, result) = Generate(source);
+        Check.That(!result.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), "schema consumer compiles");
+        var text = result.GeneratedTrees.Select(t => t.ToString()).Single(t => t.Contains("ProjectSchemaRegistration"));
+        Check.That(text.Contains("RegisterComponent<global::Demo.Health>()"), "component registered");
+        Check.That(text.Contains("RegisterTag<global::Demo.Stunned>()"), "tag registered");
+        Check.That(text.Contains("RegisterIndexedComponentEntity<global::Demo.Owner>()"), "link component registered with entity index");
+        Check.That(!text.Contains("CreateSchema"), "consumer must not create schema");
+    }
+
+    private static void Diagnostics()    {
         var (_, result) = Generate("""
             using Friflo.Engine.ECS;
             using Friflo.Engine.ECS.Systems;

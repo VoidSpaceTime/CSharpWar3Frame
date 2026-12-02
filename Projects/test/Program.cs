@@ -14,7 +14,6 @@ namespace War3Frame;
 public static partial class Bootstrap
 {
     public const float TickInterval = 0.01f;
-    private static float _elapsed;
 
     /// <summary>
     /// Native AOT 导出入口。
@@ -43,6 +42,8 @@ public static partial class Bootstrap
         War3.EnableConsole();
         Console.WriteLine($"War3 test client started. isAot: {isAot}");
 
+        // 消费者程序集的组件类型必须在 ECSInit 的 schema 初始化之前注册（AOT 路径）。
+        global::War3Frame.Generated.ProjectSchemaRegistration.Register();
         Game.ECSInit();
         global::War3Frame.Generated.ProjectTemplateRegistration.Initialize();
 
@@ -57,13 +58,9 @@ public static partial class Bootstrap
         CastValidationScenario.Initialize(JassApi.Player(0));
         SkillPointUpgradeScenario.Initialize(JassApi.Player(0));
 
-        var timer = War3.CallNative<int>(War3.GetNativeFunction("CreateTimer"));
-        War3.CallNative<int>(War3.GetNativeFunction("TimerStart"), timer, TickInterval, true, () =>
-        {
-            Game.Root.Update(new UpdateTick(TickInterval, _elapsed));
-            ItemCompanionAbilityValidationScenario.Update();
-            _elapsed += TickInterval;
-        });
+        // 场景更新挂到框架每 tick 扩展点；主计时器由 War3Init 统一启动，入口不再自建计时器。
+        Game.Tick += _ => ItemCompanionAbilityValidationScenario.Update();
+        Game.War3Init();
 
         var func = War3.GetNativeFunction("CreateTimer");
         var p0 = JassApi.Player(0);
@@ -75,6 +72,12 @@ public static partial class Bootstrap
         var unit1 = JassApi.CreateUnit(p1, JassApi.C2I("hfoo"), 0, 0, 270);
 
         Console.WriteLine($"创建单位 = {unit.Handle}");
+        // 客户端验证点（fix-handle-ref-fastcall）：登记/注销句柄后引用计数应为 N -> N+1 -> N。
+        var refBefore = War3.GetHandleReference(unit.Handle);
+        HandleHelper.HandleAdd(unit);
+        var refAdded = War3.GetHandleReference(unit.Handle);
+        HandleHelper.HandleRemove(unit);
+        Console.WriteLine($"handle ref: {refBefore} -> {refAdded} -> {War3.GetHandleReference(unit.Handle)}");
         RegisterPlayerChart();
         RedisterPlayerUnitAttack();
 

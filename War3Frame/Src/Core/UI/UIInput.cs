@@ -33,6 +33,15 @@ public static class UIInput
     {
         if (_nativeRegistered || !UIRuntime.NativeReady) return;
         _nativeRegistered = true;
+
+        // 鼠标/滚轮/窗口事件依赖 DzAPI；原版 1.27 未加载 Dz/KK 插件时该地址为 0。
+        // UI 输入属可选能力：跳过注册，其余玩家、事件桥、同步与主计时器照常启动。
+        if (War3.GetNativeFunction("DzTriggerRegisterMouseEventByCode") == IntPtr.Zero)
+        {
+            Console.WriteLine("[War3Frame] DzAPI 不可用，跳过 UI 输入注册");
+            return;
+        }
+
         RegisterButton(1, true, UIRawKind.LeftDown);
         RegisterButton(1, false, UIRawKind.LeftUp);
         RegisterButton(2, true, UIRawKind.RightDown);

@@ -1,3 +1,4 @@
+using Friflo.Engine.ECS;
 using War3Frame.Initialization;
 using War3Frame.Systems.Native;
 
@@ -8,8 +9,18 @@ public static partial class Game
     public const float TICK_RATE = 0.01f;
     public static float TimeSpan;
 
+    /// <summary>每 tick 扩展点：在 Root.Update 之后、同一 tick 内触发。</summary>
+    public static event Action<UpdateTick>? Tick;
+
+    private static bool _war3Initialized;
+
+    /// <summary>初始化玩家、预置单位、事件桥、同步与 UI，并启动主计时器；只能调用一次。</summary>
     public static void War3Init()
     {
+        if (_war3Initialized)
+            throw new InvalidOperationException("War3Init 只能调用一次");
+        _war3Initialized = true;
+
         var players = War3NativeBootstrap.CreatePlayers(Store, 16);
         // 初始化玩家
         PlayerHelper.InitializePlayers(ref players);
@@ -28,6 +39,7 @@ public static partial class Game
             UISyncBridge.Flush(Store);
             Root.Update(tick);
             TimeSpan += TICK_RATE;
+            Tick?.Invoke(tick);
         });
     }
 }
