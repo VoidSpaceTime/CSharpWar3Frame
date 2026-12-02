@@ -2,6 +2,8 @@
 
 规定 `AsyncHelper` / `SyncHelper` 批量同步传输的可观察契约：发送侧改为按 prefix 入队并对同一 prefix 合并 flush，单次发送长度受上限约束且超长自动续发，接收侧先拆多消息再按既有字段格式解析；`AsyncHelper` / `SyncHelper` 公开方法签名保持不变。
 
+> **归档阻塞**：本 delta 的外层分隔符 `||` 与 `openspec/specs/entity-sync-identity/spec.md:20`「不含未来外层批量消息使用的分隔符」互斥。解除前不得归档，详见 `proposal.md` §0 阻塞项。
+
 ## ADDED Requirements
 
 ### Requirement: 发送侧入队与 flush 调度

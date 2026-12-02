@@ -72,3 +72,43 @@ multi N SHALL 表示额外启动 N 个客户端，N 为正，既有进程不改�
 #### Scenario: 回归失败
 - **WHEN** 任一断言失败
 - **THEN** 宿主返回非零，不能以捕获日志替代失败状态
+
+### Requirement: AOT 还原不被编译期生成器阻塞
+仅在编译期运行的 Source Generator 项目 SHALL NOT 继承命令行的 `PublishAot`；载荷项目以 Release AOT 参数还原和编译时，生成器项目 MUST 按普通分析器构建。
+
+#### Scenario: 以 AOT 参数构建载荷
+- **WHEN** 对引用生成器的载荷项目执行 `dotnet build -c Release -r win-x86 --self-contained true -p:PublishAot=true`
+- **THEN** 还原与编译成功，不出现 NETSDK1207，生成器照常输出注册代码
+
+### Requirement: 回归读取同配置产物
+回归宿主 SHALL 从与自身相同构建配置的输出目录读取 CLI 产物，MUST NOT 固定读取另一配置下可能过期的产物。
+
+#### Scenario: Debug 配置运行回归
+- **WHEN** 以 Debug 构建并运行回归宿主
+- **THEN** CLI 退出码用例使用 `bin/Debug` 下的 CLI 产物
+
+### Requirement: 打包模式统一
+`run` 的所有构建模式 SHALL 使用 `obj` 打包，MUST NOT 因 Release 切换到会剔除对象数据的 `slk` 模式。
+
+#### Scenario: 三种模式
+- **WHEN** 以 Test、Build 或 Release 执行 `run <project>`
+- **THEN** 传给 w2l 的打包模式参数为 `obj`
+
+#### Scenario: Release 产物可创建单位
+- **WHEN** 以 `run -r` 产出地图并在客户端加载
+- **THEN** 运行期 `CreateUnit` 对标准单位返回有效句柄，不只是初始化通过
+
+### Requirement: 缺少启动器时直接启动客户端
+`run` SHALL 在 WE 目录缺少 `bin/YDWEConfig.exe` 时直接启动 `war3.exe`，且配置校验 MUST NOT 因缺少该启动器而失败。
+
+#### Scenario: 无 YDWEConfig
+- **WHEN** WE 目录只有 `WE.exe` 或 `KKWE.exe`，没有 `bin/YDWEConfig.exe`
+- **THEN** 配置校验通过，`run` 以 `war3.exe -window -loadfile <map>` 启动客户端
+
+#### Scenario: 直接启动缺少地图
+- **WHEN** 直接启动模式下未提供地图路径
+- **THEN** 返回失败并说明原因
+
+#### Scenario: 存在启动器
+- **WHEN** `bin/YDWEConfig.exe` 存在
+- **THEN** 仍走原有启动器路径与退出码判定

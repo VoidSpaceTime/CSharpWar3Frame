@@ -1,9 +1,24 @@
 # 提案：AsyncHelper 批量队列 + 周期 Flush 发送
 
-**状态**：待审核
+**状态**：挂起（2026-10-01 用户裁决继续挂起；2026-11-27 补记阻塞原因，见 §0 阻塞项）
 **等级**：light（补 design.md）
 **提案日期**：2026-08-31
 **请求来源**：分析 lik 框架（`D:\Games\lik\library\foundation\sync.lua`）同步设计后提出的借鉴需求；用户指示"先生成需求暂时不落地"。
+
+---
+
+## 0. 阻塞项（2026-11-27 治理整改补充）
+
+本 change **不得归档**：其 delta 与既有基线存在未决议的 wire format 冲突。
+
+| 项 | 内容 |
+|---|---|
+| 冲突对端 | `openspec/specs/entity-sync-identity/spec.md:20`「新协议 SHALL 要求发送接收同版本，**不含未来外层批量消息使用的分隔符**」 |
+| 本 change 诉求 | 外层批量使用 `\|\|` 作为消息分隔符（`design.md` §4.2） |
+| 现状实现 | `War3Frame/Src/Core/Sync/SyncHelper.cs:154` `Separator = '\|'`，`:172` `data.Split(Separator)`；`a\|b\|\|c` 拆出空片段会污染 `Decode` 结果 |
+| 触发时机 | 若本 change 归档，基线的两项约束将同时成立且互斥 |
+
+解除条件：先就「外层分隔符」单独提案，明确 `entity-sync-identity:20` 的约束如何被修改（或保留），再决定本 change 的 delta 形态。在那之前，本 change 的 `.openspec.yaml` 标注 `status: suspended`，禁止 `openspec archive`。
 
 ---
 

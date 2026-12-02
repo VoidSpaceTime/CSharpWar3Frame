@@ -1,0 +1,5 @@
+schema: spec-driven
+created: 2026-08-31
+x-status: suspended
+x-suspended-at: 2026-10-01
+x-suspended-reason: 用户裁决继续挂起；delta 与 entity-sync-identity「协议迁移明确」存在未决议的 wire format 冲突，不得归档（详见 proposal.md §0）

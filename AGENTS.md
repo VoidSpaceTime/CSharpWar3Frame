@@ -340,3 +340,11 @@ Native 层（执行）   ← 消费 Dirty/Request，调用 War3 API，不承担�
 - 本仓库已初始化 `openspec/`（`openspec/config.yaml`，schema: `spec-driven`），后续用 `openspec update` 刷新，不重复 `init`。
 - 如果外部记忆、历史对话与仓库文件冲突，以仓库当前内容为准。
 - 如果用户只要求讨论、评估、审查，则先分析，不直接实现。
+
+## 客户端验证约定
+
+- 启动 War3 做客户端验证前，必须先关闭所有已运行的 `war3.exe`。旧实例占用 DirectX 时，新实例会弹「无法初始化 DirectX」，地图脚本不执行，表现为「跑了但没有日志」。
+- 提权运行的 `war3.exe` 当前进程往往无权结束；遇到时停止并请用户手动关闭，不要反复启动叠加实例。
+- 客户端验证产生的临时地图用完即删，避免 `Maps/Test` 堆积。
+- 报告客户端结果时区分「初始化通过」「玩法路径通过」「未验证」，不得用前两者替代第三者。
+- lik 资源包已不可用。本地最小资源目录为 `.temp/local-assets`（`assets` 指向它），缺失条目可从 `.temp/<Mode>/<project>/map` 与 `.temp/<Mode>/<project>/resource` 反推回填。
