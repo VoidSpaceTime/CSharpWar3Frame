@@ -190,8 +190,9 @@ namespace War3Frame
                     if (handleContext == 0)
                         return;
 
-                    var func = (delegate* unmanaged[Fastcall]<nint, int, nint, void>)*(nint*)(RealJassVM + 0x28A0);
-                    func(handle, sub ? 1 : 0, handleContext);
+                    // War3 句柄引用函数为 fastcall（handle→ECX、sub→EDX、handleContext 在栈上）；
+                    // .NET 10 x86 JIT 与 NativeAOT 都不支持 unmanaged[Fastcall]，经转换桩调用。
+                    FastcallThunk.Call(*(nint*)(RealJassVM + 0x28A0), handle, sub ? 1 : 0, handleContext);
                 }
             }
 
@@ -331,6 +332,12 @@ namespace War3Frame
         public static void SubHandleReference(nint handle)
         {
             MainJassVM.Value.SubHandleReference(handle);
+        }
+
+        /// <summary>读取句柄在主 JassVM 句柄表中的引用计数；用于客户端核对登记/注销是否生效。</summary>
+        public static uint GetHandleReference(nint handle)
+        {
+            return MainJassVM.Value.GetHandleReference(handle);
         }
     }
 }
