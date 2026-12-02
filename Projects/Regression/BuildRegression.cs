@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FastMDX;
 using War3FrameBuild;
@@ -24,6 +25,93 @@ internal static class BuildRegression
         tests.Add(new("build", "loading-validation-and-ini", Loading));
         tests.Add(new("build", "buffer-capacity-and-model-roundtrip", Buffer));
         tests.Add(new("build", "artifact-promotion-rollback", PromotionRollback));
+        tests.Add(new("build", "real-callback-contract", RealCallbackContract));
+        tests.Add(new("build", "pack-mode-is-obj", PackModeUnified));
+    }
+
+    /// <summary>用仓库内三份真实 callback 走 Run，核对声明改写、模式切换与行尾保持。</summary>
+    private static async Task RealCallbackContract()
+    {
+        var repository = CompilationTest.Repository;
+        var callbacks = new (string Name, string Path)[]
+        {
+            ("template", Path.Combine(repository, "FrameBuild", "Template", "callback")),
+            ("test", Path.Combine(repository, "Projects", "test", "w3x", "map", "callback")),
+            ("demo", Path.Combine(repository, "Projects", "demo", "w3x", "map", "callback"))
+        };
+        foreach (var (name, path) in callbacks)
+        {
+            var content = File.ReadAllText(path);
+            Check.That(content.Contains("\r\n") && !Regex.IsMatch(content, "(?<!\r)\n"), name + " fixture uses CRLF");
+            foreach (var mode in new[] { BuildModeEnum.Test, BuildModeEnum.Build, BuildModeEnum.Release })
+            {
+                using var fixture = new Fixture();
+                var manager = fixture.Manager;
+                manager.BuildMode = mode;
+                if (name == "template") Fixture.Write(Path.Combine(manager.Template, "callback"), content);
+                else Fixture.Write(Path.Combine(manager.PwdProject, "w3x", "map", "callback"), content);
+                manager.ProcessRunner = new FakeRunner(PublishOrPack);
+                Check.That(await manager.Run(false, true), $"{name}/{mode} run succeeds");
+                var output = File.ReadAllText(Path.Combine(manager.BuildDstPath, "map", "callback"));
+                var native = mode == BuildModeEnum.Release ? "true" : "false";
+                Check.That(output.Contains("boolean IsNative = " + native), $"{name}/{mode} writes legal boolean IsNative");
+                Check.That(!output.Contains("bool IsNative"), $"{name}/{mode} never writes bool IsNative");
+                Check.That(output.Contains("string ModuleName = \"" + (mode == BuildModeEnum.Release ? "project.dll" : "BridgeToJIT.dll") + "\""), $"{name}/{mode} selects module");
+                Check.That(output.Contains("string ModulePath = \"" + Path.GetFullPath(Path.Combine(manager.BuildDstPath, "map")).Replace("\\", "\\\\") + "\""), $"{name}/{mode} points to build directory");
+                Check.That(!Regex.IsMatch(output, "(?<!\r)\n") && !Regex.IsMatch(output, "\r(?!\n)"), $"{name}/{mode} preserves CRLF");
+            }
+        }
+        using var missingFixture = new Fixture();
+        var missingManager = missingFixture.Manager;
+        Fixture.Write(Path.Combine(missingManager.PwdProject, "w3x", "map", "callback"), "globals\r\n\tstring ModulePath = \"old\"\r\nendglobals\r\n");
+        var process = typeof(CommandManager).GetMethod("ProcessCallback", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        try { process.Invoke(missingManager, null); throw new Exception("missing declarations accepted"); }
+        catch (TargetInvocationException exception) when (exception.InnerException is InvalidDataException invalid)
+        {
+            Check.That(invalid.Message.Contains("ModuleName") && invalid.Message.Contains("IsNative") && !invalid.Message.Contains("ModulePath"),
+                "error names each missing declaration: " + invalid.Message);
+        }
+    }
+
+    /// <summary>三种构建模式都必须用 obj 打包；slk 会剔除对象数据，导致运行期 CreateUnit 返回 0。</summary>
+    private static async Task PackModeUnified()
+    {
+        foreach (var mode in new[] { BuildModeEnum.Test, BuildModeEnum.Build, BuildModeEnum.Release })
+        {
+            using var fixture = new Fixture();
+            var manager = fixture.Manager;
+            manager.BuildMode = mode;
+            var packModes = new List<string>();
+            manager.ProcessRunner = new FakeRunner(request =>
+            {
+                if (request.Arguments[0] == "publish")
+                {
+                    var output = request.Arguments[request.Arguments.ToList().IndexOf("-o") + 1];
+                    foreach (var name in new[] { "project.dll", "project.deps.json", "project.runtimeconfig.json" })
+                        Fixture.Write(Path.Combine(output, name), "published");
+                    return new(0, "", "");
+                }
+                packModes.Add(request.Arguments[0]);
+                Fixture.Write(request.Arguments[2], "packed");
+                return new(0, "", "");
+            });
+            Check.That(await manager.Run(false, true), mode + " run succeeds");
+            Check.That(packModes.Count == 1 && packModes[0] == "obj", mode + " packs with obj");
+        }
+    }
+
+    /// <summary>模拟 publish 产物与 w2l 打包产物，供 Run 走完流水线。</summary>
+    private static ProcessResult PublishOrPack(ProcessRequest request)
+    {
+        if (request.Arguments[0] == "publish")
+        {
+            var output = request.Arguments[request.Arguments.ToList().IndexOf("-o") + 1];
+            foreach (var file in new[] { "project.dll", "project.deps.json", "project.runtimeconfig.json" })
+                Fixture.Write(Path.Combine(output, file), "published");
+            return new(0, "", "");
+        }
+        Fixture.Write(request.Arguments[2], "packed map");
+        return new(0, "", "");
     }
 
     private static void PromotionRollback()
@@ -149,15 +237,34 @@ internal static class BuildRegression
         Check.That(ApplicationBuilderExtensions.ValidateConfig(fixture.Config, out _), "KKWE alternative accepted");
         var launcher = Path.Combine(fixture.Config.We, "bin", "YDWEConfig.exe");
         File.Delete(launcher);
-        Check.That(!ApplicationBuilderExtensions.ValidateConfig(fixture.Config, out _), "missing launcher rejected");
+        Check.That(ApplicationBuilderExtensions.ValidateConfig(fixture.Config, out _), "missing launcher accepted with direct fallback");
+        Check.That(fixture.Manager.UsesDirectClientLaunch, "manager selects direct launch without YDWEConfig");
         Fixture.Write(launcher, "launcher");
+        Check.That(!fixture.Manager.UsesDirectClientLaunch, "manager uses launcher when YDWEConfig exists");
         var calls = 0;
         fixture.Manager.LaunchInterval = TimeSpan.Zero;
+        fixture.Manager.LaunchVerifyTimeout = TimeSpan.Zero;
+        var clientIds = new HashSet<int>();
+        fixture.Manager.ClientProcessIds = _ => new HashSet<int>(clientIds);
         fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(0, "", ""); });
         Check.That(!await fixture.Manager.LaunchAdditionalAsync(0) && calls == 0, "invalid count never launches");
         Check.That(await fixture.Manager.LaunchAdditionalAsync(3) && calls == 3, "exactly three extra launch attempts");
         fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(1, "", "fail"); });
         Check.That(!await fixture.Manager.LaunchAdditionalAsync(5) && calls == 4, "first launch failure stops batch");
+        // KKWE YDWEConfig 成功拉起客户端后仍返回 42704：出现新客户端进程即成功。
+        calls = 0;
+        fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; clientIds.Add(5000 + calls); return new(42704, "", ""); });
+        Check.That(await fixture.Manager.LaunchAdditionalAsync(3) && calls == 3, "non-zero launcher exit accepted when a new client appears");
+        // 非零退出且没有新进程，仍然是启动失败并停止批次。
+        calls = 0;
+        fixture.Manager.ClientProcessIds = _ => new HashSet<int> { 5000 };
+        fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(42704, "", "no client"); });
+        Check.That(!await fixture.Manager.LaunchAdditionalAsync(5) && calls == 1, "non-zero exit without a new client stops the batch");
+        // 探针不可用时不把“无法核实”判成失败。
+        calls = 0;
+        fixture.Manager.ClientProcessIds = _ => null;
+        fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(42704, "", ""); });
+        Check.That(await fixture.Manager.LaunchAdditionalAsync(1) && calls == 1, "unverifiable probe does not fail the launch");
     }
 
     private static async Task AssetCompilation()

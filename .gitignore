@@ -367,3 +367,6 @@ FodyWeavers.xsd
 /.build
 /.omo
 # /openspec 已纳入版本控制：specs 与 changes 是版本化真相（见 openspec/README.md）
+
+# 本地资源包（lik assets，约 365 MB），不入库
+/Vendor/assets/

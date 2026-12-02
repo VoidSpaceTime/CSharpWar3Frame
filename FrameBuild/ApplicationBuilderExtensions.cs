@@ -89,8 +89,9 @@ assets: ""./assets""
     {
         error = "";
         if (config == null) { error = "配置内容为空"; return false; }
-        if (!Directory.Exists(config.We) || !(File.Exists(Path.Combine(config.We, "WE.exe")) || File.Exists(Path.Combine(config.We, "KKWE.exe")))
-            || !File.Exists(Path.Combine(config.We, "bin", "YDWEConfig.exe"))) error = "WE.exe/KKWE.exe 或 bin/YDWEConfig.exe 不存在";
+        // YDWEConfig 可选：缺失时 Run 直接拉起 war3.exe（见 LaunchAdditionalAsync）。
+        if (!Directory.Exists(config.We) || !(File.Exists(Path.Combine(config.We, "WE.exe")) || File.Exists(Path.Combine(config.We, "KKWE.exe"))))
+            error = "WE.exe/KKWE.exe 不存在";
         else if (!Directory.Exists(config.War3) || !File.Exists(Path.Combine(config.War3, "war3.exe"))) error = "war3.exe 不存在";
         else if (!Directory.Exists(config.W3x2lni) || !File.Exists(Path.Combine(config.W3x2lni, "w2l.exe"))) error = "w2l.exe 不存在";
         else if (!Directory.Exists(config.Pwd)) error = "框架目录不存在";

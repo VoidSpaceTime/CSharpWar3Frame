@@ -16,7 +16,35 @@ internal static class IntegrationRegression
         tests.Add(new("integration", "cli-failure-exit-codes", Cli));
         tests.Add(new("integration", "scaffold-jit-publish", Scaffold));
         tests.Add(new("integration", "test-jit-publish", TestPublish));
+        tests.Add(new("integration", "test-aot-restore-build", AotRestoreBuild));
         tests.Add(new("integration", "model-format-input-and-exit", ModelFormat));
+    }
+
+    // 回归宿主自身的构建配置；CLI 产物必须来自同一配置，避免测到另一配置下的旧产物。
+    private static string HostConfiguration =>
+        typeof(IntegrationRegression).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration
+        ?? throw new InvalidOperationException("regression host has no AssemblyConfiguration");
+
+    /// <summary>只读元数据取出程序集的构建配置，不把被测程序集加载进回归进程。</summary>
+    private static string? ReadConfiguration(string assemblyPath)
+    {
+        using var stream = File.OpenRead(assemblyPath);
+        using var pe = new PEReader(stream);
+        var metadata = pe.GetMetadataReader();
+        foreach (var handle in metadata.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            var attribute = metadata.GetCustomAttribute(handle);
+            if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+            var constructor = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+            if (constructor.Parent.Kind != HandleKind.TypeReference) continue;
+            var type = metadata.GetTypeReference((TypeReferenceHandle)constructor.Parent);
+            if (metadata.GetString(type.Name) != nameof(AssemblyConfigurationAttribute)) continue;
+            // 定制属性 blob：2 字节前导后接单个字符串参数。
+            var reader = metadata.GetBlobReader(attribute.Value);
+            reader.ReadUInt16();
+            return reader.ReadSerializedString();
+        }
+        return null;
     }
 
     private static async Task<ProcessResult> Dotnet(params string[] args)
@@ -27,11 +55,15 @@ internal static class IntegrationRegression
     {
         using var fixture = new BuildRegression.Fixture();
         var destination = Path.Combine(fixture.Root, "cli");
-        DirectoryExtensions.CopyDir(Path.Combine(CompilationTest.Repository, "CSharpWar3Frame/bin/Release/net10.0"), destination);
+        var cliOutput = Path.Combine(CompilationTest.Repository, "CSharpWar3Frame/bin", HostConfiguration, "net10.0");
+        Check.That(File.Exists(Path.Combine(cliOutput, "CSharpWar3FrameConsole.dll")), "CLI built with host configuration: " + cliOutput);
+        DirectoryExtensions.CopyDir(cliOutput, destination);
         var config = fixture.Config;
         BuildRegression.Fixture.Write(Path.Combine(destination, "appsettings.yml"), JsonSerializer.Serialize(new
         { war3 = config.War3, we = config.We, pwd = config.Pwd, w3x2lni = config.W3x2lni, assets = config.Assets }));
         var executable = Path.Combine(destination, "CSharpWar3FrameConsole.dll");
+        var cliConfiguration = ReadConfiguration(executable);
+        Check.That(cliConfiguration == HostConfiguration, $"CLI artifact configuration {cliConfiguration} matches host {HostConfiguration}");
         foreach (var args in new[] { new[] { "multi", "0" }, new[] { "run", "missing", "--noTest" }, new[] { "new", "sample" } })
         {
             var result = await Dotnet(new[] { executable }.Concat(args).ToArray());
@@ -63,6 +95,20 @@ internal static class IntegrationRegression
         var result = await Dotnet("publish", Path.Combine(CompilationTest.Repository, "Projects/test/test.csproj"), "-c", "Release", "-r", "win-x86", "--self-contained", "false", "-p:PublishAot=false", "-o", output, "-v", "quiet");
         Check.That(result.Success, "test JIT publish: " + result.Output + result.Error);
         VerifyPayload(output);
+    }
+
+    /// <summary>
+    /// 以 Release 地图构建（Run.cs）的 AOT 参数还原并编译 test。命令行 PublishAot 是全局属性，会传到生成器项目；
+    /// 只做 build，因为完整 publish 的 ILC 代码生成另有阻塞（JassVM Fastcall）。
+    /// </summary>
+    private static async Task AotRestoreBuild()
+    {
+        using var fixture = new BuildRegression.Fixture();
+        var exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bin", "obj", ".git", ".temp", ".build" };
+        foreach (var directory in new[] { "War3Frame", "War3Frame.Generator", "Projects/test" })
+            DirectoryExtensions.CopyDir(Path.Combine(CompilationTest.Repository, directory), Path.Combine(fixture.Root, directory), exclude);
+        var result = await Dotnet("build", Path.Combine(fixture.Root, "Projects/test/test.csproj"), "-c", "Release", "-r", "win-x86", "--self-contained", "true", "-p:PublishAot=true", "-v", "quiet");
+        Check.That(result.Success, "AOT restore and compile: " + result.Output + result.Error);
     }
 
     private static void VerifyPayload(string output)

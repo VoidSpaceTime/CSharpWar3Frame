@@ -1,6 +1,7 @@
 globals
 	string ModulePath = "G:\\CSharp\\War3Map\\.build\\Debug"
 	string ModuleName = "CSharpWrapper.dll"
+	boolean IsNative = false
 	integer Int
 	integer l__Int
 	code Code
@@ -410,7 +411,7 @@ function main takes nothing returns nothing
 	set moduleName = MyI2S(GetCurrentProcessId()) + ".dll"
 	set moduleName = "plugins\\" + moduleName
 	call CreateDirectoryA(GetStringAddress("plugins\\"), 0)
-	if ExportFileFromMpq(GetStringAddress("war3map.dll"), GetStringAddress(moduleName)) then
+	if ExportFileFromMpq(GetStringAddress(ModuleName), GetStringAddress(moduleName)) and IsNative then
 		set moduleHandle = LoadLibraryA(GetStringAddress(moduleName))
 	else
 		call SetDllDirectoryA(GetStringAddress(ModulePath))

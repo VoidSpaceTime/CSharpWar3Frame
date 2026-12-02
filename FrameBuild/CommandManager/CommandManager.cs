@@ -6,6 +6,10 @@ namespace War3FrameBuild.CommandManager
     {
         internal War3FrameBuild.Execution.IProcessRunner ProcessRunner { get; set; } = new War3FrameBuild.Execution.ProcessRunner();
         internal TimeSpan LaunchInterval { get; set; } = TimeSpan.FromSeconds(1);
+        /// <summary>客户端进程 ID 快照；返回 null 表示无法核实。测试可替换。</summary>
+        internal Func<string, IReadOnlySet<int>?> ClientProcessIds { get; set; } = War3FrameBuild.Execution.ClientProcessProbe.TrySnapshot;
+        /// <summary>启动后等待新客户端出现的上限，默认 10 秒。</summary>
+        internal TimeSpan LaunchVerifyTimeout { get; set; } = TimeSpan.FromSeconds(10);
         private string? _workingBuildPath;
         internal string WorkingBuildPath => _workingBuildPath ?? BuildDstPath;
         public ConfigPath Config { get; set; }
