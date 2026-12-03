@@ -36,3 +36,7 @@
 - B2（Template `BridgeToJIT.dll` 依赖调试版 CRT）、B3（WE 回同步覆盖）、B4（平台条件属性）仍未实施，本次未触碰；2026-11-27 已从本 change 的 delta 移出，改记 `framework-design-decisions/backlog.md`，需另开 change 承接。
 - 未执行真实 `run test`（启动 War3）与 `run test -r`（AOT 发布，需 NativeAOT 工具链与较长构建）；`boolean` 声明在游戏内是否被正确解析需客户端验证（tasks 4.1）。
 - 发布产物架构仍沿用现状：CLI 为 AnyCPU 时引用 x64 FastMDX 产生既有 MSB3270 警告，属 B4/既有平台配置范围。
+
+## 客户端验收（2026-12-03）
+
+- `run test -b` 与 `run test -r` 均走完 Run 阶段，CLI 退出 0，客户端启动并加载载荷。

@@ -6,11 +6,15 @@
 ## Requirements
 
 ### Requirement: 有界客户端启动
-multi N SHALL 表示额外启动 N 个客户端，N 为正，既有进程不改变循环进度。
+multi N SHALL 表示额外启动 N 个客户端，N 为正，既有进程不改变循环进度。启动器（`YDWEConfig.exe -launchwar3`）的退出码 MUST NOT 单独作为启动失败判据；退出码为 0 或启动后出现新的客户端进程时 SHALL 视为成功，两者都不满足时 MUST 返回失败并停止后续启动。启动器非零退出码 SHALL 记录警告。
 
 #### Scenario: 已有客户端或启动失败
 - **WHEN** 已有游戏进程或某次启动失败
 - **THEN** 启动请求数不超过 N，失败返回非零，不终止用户既有进程
+
+#### Scenario: 启动器非零退出但客户端已启动
+- **WHEN** 启动器退出码非 0，且启动后出现一个新的客户端进程
+- **THEN** 该次启动计为成功，日志只记录警告，不因退出码返回失败
 
 ### Requirement: 受控进程执行
 执行器 SHALL 并发读取重定向输出，支持超时/取消并传播真实退出状态。
@@ -112,3 +116,14 @@ multi N SHALL 表示额外启动 N 个客户端，N 为正，既有进程不改�
 #### Scenario: 存在启动器
 - **WHEN** `bin/YDWEConfig.exe` 存在
 - **THEN** 仍走原有启动器路径与退出码判定
+
+### Requirement: 地图 callback 契约在仓库内一致
+Template 与仓库内项目的 callback SHALL 使用同一组可识别声明；`run` 改写 callback 时 MUST 写出合法的 Jass 声明（`boolean IsNative`），并保留原有行尾。
+
+#### Scenario: 仓库内项目执行 run
+- **WHEN** 对 demo、test 或由 `new` 创建的项目执行 `run`
+- **THEN** callback 校验通过，输出的 callback 含 `boolean IsNative = true` 或 `false`，且不含 `bool IsNative`
+
+#### Scenario: callback 缺少声明
+- **WHEN** 项目的 callback 缺少 `IsNative` 声明
+- **THEN** `run` 失败，错误信息指出缺失的声明及期望写法

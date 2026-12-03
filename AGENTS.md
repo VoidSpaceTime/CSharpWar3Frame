@@ -347,4 +347,6 @@ Native 层（执行）   ← 消费 Dirty/Request，调用 War3 API，不承担�
 - 提权运行的 `war3.exe` 当前进程往往无权结束；遇到时停止并请用户手动关闭，不要反复启动叠加实例。
 - 客户端验证产生的临时地图用完即删，避免 `Maps/Test` 堆积。
 - 报告客户端结果时区分「初始化通过」「玩法路径通过」「未验证」，不得用前两者替代第三者。
-- lik 资源包已不可用。本地最小资源目录为 `.temp/local-assets`（`assets` 指向它），缺失条目可从 `.temp/<Mode>/<project>/map` 与 `.temp/<Mode>/<project>/resource` 反推回填。
+- lik 资源包位于 `C:\Games\xlik\assets`（约 1 GB，6510 文件），`appsettings.yml` 的 `assets` 指向它；仓库内 `Vendor/assets` 为本地副本，已 gitignore。缺失条目可从 `.temp/<Mode>/<project>/map` 与 `.temp/<Mode>/<project>/resource` 反推回填。
+
+- YDWE 1.27 的 DzAPI 暴露按键函数指针但调用会触发 0xc0000005；UI 按键事件默认关闭（`UIInput.EnableKeyEvents`），需要键盘输入时显式开启并在目标环境验证。

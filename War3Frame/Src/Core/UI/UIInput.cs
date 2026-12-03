@@ -25,6 +25,12 @@ public static class UIInput
         set => _root = value;
     }
 
+    /// <summary>
+    /// 是否注册按键事件。默认关闭：部分 DzAPI 实现（如 YDWE 1.27）暴露了函数指针，
+    /// 但调用会直接崩溃，无法通过指针探测区分；需要键盘输入的实现须自行开启并验证。
+    /// </summary>
+    public static bool EnableKeyEvents { get; set; }
+
     /// <summary>当前指针捕获。松开后清空。</summary>
     public static UIComponent? Capture => _capture;
 
@@ -34,35 +40,54 @@ public static class UIInput
         if (_nativeRegistered || !UIRuntime.NativeReady) return;
         _nativeRegistered = true;
 
-        // 鼠标/滚轮/窗口事件依赖 DzAPI；原版 1.27 未加载 Dz/KK 插件时该地址为 0。
-        // UI 输入属可选能力：跳过注册，其余玩家、事件桥、同步与主计时器照常启动。
-        if (War3.GetNativeFunction("DzTriggerRegisterMouseEventByCode") == IntPtr.Zero)
+        // 各事件组独立探测：原版 1.27、KKWE、YDWE 暴露的 DzAPI 子集不同（例如 YDWE 有鼠标事件但没有按键事件）。
+        // UI 输入属可选能力，缺失的组跳过，其余玩家、事件桥、同步与主计时器照常启动。
+        var hasPointer = HasNative("DzTriggerRegisterMouseEventByCode");
+        var hasMove = HasNative("DzTriggerRegisterMouseMoveEventByCode");
+        var hasWheel = HasNative("DzTriggerRegisterMouseWheelEventByCode") && HasNative("DzGetWheelDelta");
+        var hasResize = HasNative("DzTriggerRegisterWindowResizeEventByCode");
+        var hasKey = HasNative("DzTriggerRegisterKeyEventByCode");
+        if (!hasPointer || !hasMove || !hasWheel || !hasResize || !hasKey)
+            Console.WriteLine($"[War3Frame] DzAPI 部分事件不可用，已跳过：pointer={hasPointer} move={hasMove} wheel={hasWheel} resize={hasResize} key={hasKey}");
+
+        if (hasPointer)
         {
-            Console.WriteLine("[War3Frame] DzAPI 不可用，跳过 UI 输入注册");
-            return;
+            RegisterButton(1, true, UIRawKind.LeftDown);
+            RegisterButton(1, false, UIRawKind.LeftUp);
+            RegisterButton(2, true, UIRawKind.RightDown);
+            RegisterButton(2, false, UIRawKind.RightUp);
         }
 
-        RegisterButton(1, true, UIRawKind.LeftDown);
-        RegisterButton(1, false, UIRawKind.LeftUp);
-        RegisterButton(2, true, UIRawKind.RightDown);
-        RegisterButton(2, false, UIRawKind.RightUp);
+        if (hasMove)
+        {
+            var move = JassApi.CreateTrigger();
+            HandleHelper.HandleAdd(move);
+            DzApi.DzTriggerRegisterMouseMoveEventByCode(move, true, () => EnqueuePointer(UIRawKind.Move, 0));
+            _triggers.Add(move);
+        }
 
-        var move = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(move);
-        DzApi.DzTriggerRegisterMouseMoveEventByCode(move, true, () => EnqueuePointer(UIRawKind.Move, 0));
-        _triggers.Add(move);
+        if (hasWheel)
+        {
+            var wheel = JassApi.CreateTrigger();
+            HandleHelper.HandleAdd(wheel);
+            DzApi.DzTriggerRegisterMouseWheelEventByCode(wheel, true, () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta()));
+            _triggers.Add(wheel);
+        }
 
-        var wheel = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(wheel);
-        DzApi.DzTriggerRegisterMouseWheelEventByCode(wheel, true, () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta()));
-        _triggers.Add(wheel);
+        if (hasResize)
+        {
+            var resize = JassApi.CreateTrigger();
+            HandleHelper.HandleAdd(resize);
+            DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex())));
+            _triggers.Add(resize);
+        }
 
-        var resize = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(resize);
-        DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex())));
-        _triggers.Add(resize);
-        RegisterKeys();
+        if (hasKey && EnableKeyEvents) RegisterKeys();
+        else if (hasKey) Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
     }
+
+    /// <summary>探测原生函数是否可用；未命中返回 0。</summary>
+    private static bool HasNative(string name) => War3.GetNativeFunction(name) != IntPtr.Zero;
 
     /// <summary>按下即捕获，直到松开。</summary>
     public static void CapturePointer(UIComponent control) => _capture = control;

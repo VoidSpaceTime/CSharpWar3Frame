@@ -22,11 +22,11 @@
 
 - [x] 3.1 `dotnet build FrameBuild/War3FrameBuild.csproj -c Debug` 与 `-c Release` 0 error
 - [x] 3.2 回归 `build` 组全绿（Debug 9/9、Release 9/9），本次文件无新增警告
-- [ ] 3.3 真实 `run test`：日志无该 Error，CLI 退出 0，客户端启动（需用户执行或确认）
+- [x] 3.3 真实 `run test`：日志无 Error，CLI 退出 0，客户端启动（2026-12-03 22:51 实测：YDWE 启动器返回 38528，被识别为「已由新客户端进程确认启动」，Warning 一条，CLI 退出 0，`war3.exe` 38528 存活且无崩溃事件）
 - [x] 3.4 `openspec validate fix-launcher-exit-code --strict`
 - [x] 3.5 端到端替身验证（临时目录，已清理）：伪装 `YDWEConfig` 拉起 `war3.exe` 后返回 42 → CLI 退出 0（0.44 s，Warning 含 42）；只返回 42 不拉起 → CLI 退出 1（10.4 s）
 
 ## 4. 归档
 
-- [ ] 4.1 `summary.md`（含 R2 两个视角证据）
-- [ ] 4.2 `openspec archive fix-launcher-exit-code --yes`
+- [x] 4.1 `summary.md`（含 R2 两个视角证据）
+- [x] 4.2 `openspec archive fix-launcher-exit-code --yes`
