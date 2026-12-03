@@ -1,7 +1,6 @@
 [TriggerCategories]
 TC_DZAPI=[KK平台],ReplaceableTextures\CommandButtons\BTNSpellBreaker.blp
 TC_DEPRECATED=[废弃],ReplaceableTextures\CommandButtons\BTNCancel.blp
-TC_KKAPI=[KKWE],ReplaceableTextures\CommandButtons\BTNVengeanceIncarnate.blp
 [TriggerTypes]
 
 
@@ -10,6 +9,8 @@ TC_KKAPI=[KKWE],ReplaceableTextures\CommandButtons\BTNVengeanceIncarnate.blp
 
 ReturnUser=0,0,0,回流用户类型
 SKINTYPE=0,0,0,皮肤类型,integer
+IdentityType=0,0,0,玩家身份,integer
+TaskInProgress=0,0,0,任务状态,integer
 [TriggerTypeDefaults]
 
 [TriggerParams]
@@ -22,6 +23,12 @@ skinType4=0,SKINTYPE,4,底纹
 skinType3=0,SKINTYPE,3,称号
 skinType2=0,SKINTYPE,2,边框
 skinType1=0,SKINTYPE,1,头像
+IdentityTypeBlueVip=0,IdentityType,3,主播
+IdentityTypeRedVip=0,IdentityType,4,职业选手
+TaskInProgress0=0,TaskInProgress,0,任务未开始
+TaskInProgress1=0,TaskInProgress,1,任务进行中
+TaskInProgress2=0,TaskInProgress,2,任务已完成
+
 [TriggerEvents]
 DzTriggerRegisterMallItemSyncData=0
 _DzTriggerRegisterMallItemSyncData_Defaults=
@@ -34,6 +41,10 @@ _KKApiTriggerRegisterBackendLogicUpdata_Category=TC_DZAPI
 KKApiTriggerRegisterBackendLogicDelete=0
 _KKApiTriggerRegisterBackendLogicDelete_Defaults=
 _KKApiTriggerRegisterBackendLogicDelete_Category=TC_DZAPI
+
+KKApiTriggerRegisterLadderSurrender=0
+_KKApiTriggerRegisterLadderSurrender_Defaults=
+_KKApiTriggerRegisterLadderSurrender_Category=TC_DZAPI
 
 [TriggerConditions]
 [TriggerActions]
@@ -145,6 +156,24 @@ _KKApiRequestBackendLogic_Category=TC_DZAPI
 KKApiRemoveBackendLogicResult=0,player,string
 _KKApiRemoveBackendLogicResult_Defaults=_,_
 _KKApiRemoveBackendLogicResult_Category=TC_DZAPI
+
+KKApiInitializeGameKey=0,player,integer,string,string
+_KKApiInitializeGameKey_Defaults=Player00,1,F1,英雄
+_KKApiInitializeGameKey_Limits=_,_,0,2,_,_,_,_
+_KKApiInitializeGameKey_Category=TC_DZAPI
+
+KKApiBeginBatchSaveArchive=0,player
+_KKApiBeginBatchSaveArchive_Defaults=Player00
+_KKApiBeginBatchSaveArchive_Category=TC_DZAPI
+
+KKApiAddBatchSaveArchive=0,player,string,string,boolean
+_KKApiAddBatchSaveArchive_Defaults=Player00,key,value,false
+_KKApiAddBatchSaveArchive_Category=TC_DZAPI
+
+KKApiEndBatchSaveArchive=0,player,boolean
+_KKApiEndBatchSaveArchive_Defaults=Player00,false
+_KKApiEndBatchSaveArchive_Category=TC_DZAPI
+
 [TriggerCalls]
 
 DzAPI_Map_CommentTotalCount1=0,0,integer,player,integer
@@ -236,10 +265,10 @@ _DzAPI_Map_GetLastRecommendTime_Defaults=_,
 _DzAPI_Map_GetLastRecommendTime_Category=TC_DZAPI
 DzAPI_Map_IsRedVIP=0,0,boolean,player
 _DzAPI_Map_IsRedVIP_Defaults=Player00,
-_DzAPI_Map_IsRedVIP_Category=TC_DEPRECATED
+_DzAPI_Map_IsRedVIP_Category=TC_DZAPI
 DzAPI_Map_IsBlueVIP=0,0,boolean,player
 _DzAPI_Map_IsBlueVIP_Defaults=Player00,
-_DzAPI_Map_IsBlueVIP_Category=TC_DEPRECATED
+_DzAPI_Map_IsBlueVIP_Category=TC_DZAPI
 DzAPI_Map_IsRPGLobby=0,0,boolean
 _DzAPI_Map_IsRPGLobby_Defaults=
 _DzAPI_Map_IsRPGLobby_Category=TC_DZAPI
@@ -345,6 +374,10 @@ KKApiRemoveBackendLogicResult=0,0,boolean,player,string
 _KKApiRemoveBackendLogicResult_Defaults=_,_,
 _KKApiRemoveBackendLogicResult_Category=TC_DZAPI
 
+KKApiRandomSaveGameCount=0,0,integer,player,string
+_KKApiRandomSaveGameCount_Defaults=_,_,
+_KKApiRandomSaveGameCount_Category=TC_DZAPI
+
 KKApiGetBackendLogicStrResult=0,0,string,player,string
 _KKApiGetBackendLogicStrResult_Defaults=_,_,
 _KKApiGetBackendLogicStrResult_Category=TC_DZAPI
@@ -376,6 +409,42 @@ _KKApiGetSyncBackendLogic_Category=TC_DZAPI
 KKApiIsGameMode=0,0,boolean
 _KKApiIsGameMode_Defaults=
 _KKApiIsGameMode_Category=TC_DZAPI
+
+KKApiPlayerIdentityType=0,0,boolean,player,IdentityType
+_KKApiPlayerIdentityType_Defaults=_,IdentityTypeBlueVip,
+_KKApiPlayerIdentityType_Category=TC_DZAPI
+
+KKApiPlayerGUID=0,0,string,player
+_KKApiPlayerGUID_Defaults=Player00,
+_KKApiPlayerGUID_Category=TC_DZAPI
+
+KKApiIsTaskInProgress=0,0,boolean,player,integer,TaskInProgress
+_KKApiIsTaskInProgress_Defaults=Player00,_,TaskInProgress0,
+_KKApiIsTaskInProgress_Category=TC_DZAPI
+
+KKApiQueryTaskCurrentProgress=0,0,integer,player,integer
+_KKApiQueryTaskCurrentProgress_Defaults=Player00,_,
+_KKApiQueryTaskCurrentProgress_Category=TC_DZAPI
+
+KKApiQueryTaskTotalProgress=0,0,integer,player,integer
+_KKApiQueryTaskTotalProgress_Defaults=Player00,_,
+_KKApiQueryTaskTotalProgress_Category=TC_DZAPI
+
+KKApiIsAchievementCompleted=0,0,boolean,player,string
+_KKApiIsAchievementCompleted_Defaults=Player00,_,
+_KKApiIsAchievementCompleted_Category=TC_DZAPI
+
+KKApiAchievementPoints=0,0,integer,player,
+_KKApiAchievementPoints_Defaults=Player00
+_KKApiAchievementPoints_Category=TC_DZAPI
+
+KKApiPlayedTime=0,0,boolean,player,integer,integer
+_KKApiPlayedTime_Defaults=Player00,0,0,
+_KKApiPlayedTime_Category=TC_DZAPI
+
+KKApiGetLadderSurrenderTeamId=0,0,integer
+_KKApiGetLadderSurrenderTeamId_Defaults=
+_KKApiGetLadderSurrenderTeamId_Category=TC_DZAPI
 
 [DefaultTriggerCategories]
 

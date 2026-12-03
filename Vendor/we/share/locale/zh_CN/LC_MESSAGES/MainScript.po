@@ -42,7 +42,7 @@ msgstr "错误"
 
 #: share/script/ffi/gui.lua:40 share/script/ydwe_on_startup.lua:31
 msgid "YDWE"
-msgstr "KKWE插件"
+msgstr "KKWE"
 
 #: share/script/ydwe_on_menu.lua:52
 msgid "Export file"
@@ -140,6 +140,22 @@ msgstr "打开开发者平台(&H)"
 msgid "&Feedback"
 msgstr "意见反馈(&Q)"
 
+#: share/script/ydwe_on_menu.lua:133
+msgid "&Notice"
+msgstr "查看公告(&N)"
+
+#: share/script/ydwe_on_menu.lua:133
+msgid "No announcement"
+msgstr "暂无公告"
+
+#: share/script/ydwe_on_menu.lua:133
+msgid "&Crypt map script"
+msgstr "加密地图-测试功能(&C)"
+
+#: share/script/ydwe_on_menu.lua:133
+msgid "Test function! Encrypted jass script, please choose a map file"
+msgstr "选择一张非C盘地图，对其jass脚本进行加密，该功能目前正在测试，请先使用其他加密工具，删除该地图WE专用文件。"
+
 #: share/script/ydwe_on_new_object_id.lua:81
 msgid "New Object Id"
 msgstr "新物体的ID"
@@ -193,3 +209,9 @@ msgstr ""
 
 #~ msgid "Preprocessor failed."
 #~ msgstr "预处理失败"
+
+#： share/script/fix-wtg/loader.lua:18
+msgid ""
+"Unknown UI detected, KKWE can try to recognize it, continue or not? (KKWE needs to be restarted)"
+msgstr "经检测地图使用了未知触发器，KKWE会帮你识别未知的触发器，确定打开该地图？（会重启KKWE）"
+""
