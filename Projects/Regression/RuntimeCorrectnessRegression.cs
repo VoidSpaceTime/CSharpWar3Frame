@@ -6,6 +6,7 @@ using War3Frame.Helpers;
 using War3Frame.Src.Components;
 using War3Frame.Src.Systems;
 using War3Frame.Src.Systems.Time;
+using War3Frame.Systems.Time;
 using War3Frame.Src.Systems.Unit;
 using War3Frame.Systems;
 using War3Frame.Systems.Native;
@@ -41,6 +42,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "C4-aura-skips-dead", AuraSkipsDead));
         tests.Add(new(Group, "C5-chain-skips-corpse", ChainSkipsCorpse));
         tests.Add(new(Group, "C6-current-clamped-when-max-drops", CurrentClampedWhenMaxDrops));
+        tests.Add(new(Group, "R1-buff-dot-deals-damage", BuffDotDealsDamage));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -606,6 +608,41 @@ internal static class RuntimeCorrectnessRegression
         ModifyHelper.RemoveModifiersFromSource(source);
         root.Update(new UpdateTick(.05f, .1f));
         Check.Near(AttributeHelper.GetCurrent(unit, AttributeHelper.DamageShield), 0, "current follows the lowered maximum");
+    }
+
+    // ---------------- R 审查缺陷 ----------------
+
+    /// <summary>R1：Buff 型持续伤害每跳扣血并产生 DamageEvent。</summary>
+    private static void BuffDotDealsDamage()
+    {
+        var store = new EntityStore();
+        var target = Caster(store);
+        AttributeHelper.GetOrCreateAttr(target, AttributeHelper.Health, 100);
+        var caster = Caster(store);
+        BuffHelper.ApplyBuff(store, target, caster, new BuffSpec(
+            buffId: "dot-r1",
+            icon: null,
+            attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat,
+            value: 0f,
+            duration: 1f,
+            maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration,
+            tickInterval: 0.1f,
+            tickActionId: "DealDamage",
+            tags: default,
+            tickValue: 10f,
+            kind: BuffKind.Tick));
+
+        var root = new SystemRoot(store);
+        root.Add(new DurationSystem());
+        root.Add(new BuffTickSystem());
+        root.Add(new DamageResolveSystem());
+        root.Update(new UpdateTick(.11f, .11f));
+
+        Check.Near(AttributeHelper.GetCurrent(target, AttributeHelper.Health), 90, "dot tick damages the target");
+        Check.That(store.Query<DamageEvent>().Count == 1, "dot tick emits a damage event");
+        Check.That(store.Query<DamageRequest>().Count == 0, "dot request settles in the same update");
     }
 
     // ---------------- D Buff / 属性贡献 ----------------

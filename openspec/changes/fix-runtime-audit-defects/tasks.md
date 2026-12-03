@@ -4,16 +4,16 @@
 
 - [x] 0.1 `openspec new change fix-runtime-audit-defects`
 - [x] 0.2 写 `proposal.md` / `design.md` / `tasks.md` / spec delta
-- [ ] 0.3 用户批准范围（R1–R5 可分项批准；R3 的语义变化需单独确认）
+- [x] 0.3 用户批准 R1（2026-12-04「先做吧」）；R2–R5 未批准
 
 ## 1. 回归先行（先红）
 
-- [ ] 1.1 `correctness` 组新增 R1–R5 用例（场景见 proposal 验收标准 1）
-- [ ] 1.2 在未修复代码上确认 5 个用例失败，原因与缺陷一致
+- [x] 1.1 `correctness` 组新增 R1 用例 `R1-buff-dot-deals-damage`（R2–R5 待批准）
+- [x] 1.2 未修复代码上确认 R1 失败：`expected 90, got 100`（DoT 未扣血）
 
 ## 2. 实施
 
-- [ ] 2.1 R1 `BuffHelper.DealDamageTickAction`
+- [x] 2.1 R1 `BuffHelper.DealDamageTickAction`：外层 `source`/`target` 补齐
 - [ ] 2.2 R2 `SpatialGrid.Query*`、`AttackSimulationSystem`
 - [ ] 2.3 R3 `GetStat` 与效果系统处理点（按 design §3 先 grep 全量清单）
 - [ ] 2.4 R4 `AttributeHelper.SetCurrent/ModifyCurrent`

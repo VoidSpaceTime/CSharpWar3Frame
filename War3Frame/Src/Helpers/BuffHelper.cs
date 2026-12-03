@@ -66,6 +66,9 @@ internal class DealDamageTickAction : IBuffTickAction
         store.CreateEntity(
             new DamageRequest
             {
+                // 外层 source/target 是 DamageResolveSystem 的唯一判据；只填内层会被当成无目标请求丢弃。
+                source = sourceUnit,
+                target = target,
                 damage = new DamageBase
                 {
                     damage = damage,
