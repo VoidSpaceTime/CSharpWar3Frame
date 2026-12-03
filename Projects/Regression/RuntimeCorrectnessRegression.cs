@@ -43,6 +43,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "C5-chain-skips-corpse", ChainSkipsCorpse));
         tests.Add(new(Group, "C6-current-clamped-when-max-drops", CurrentClampedWhenMaxDrops));
         tests.Add(new(Group, "R1-buff-dot-deals-damage", BuffDotDealsDamage));
+        tests.Add(new(Group, "R2-spatial-query-skips-deleted", SpatialQuerySkipsDeleted));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -643,6 +644,27 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(AttributeHelper.GetCurrent(target, AttributeHelper.Health), 90, "dot tick damages the target");
         Check.That(store.Query<DamageEvent>().Count == 1, "dot tick emits a damage event");
         Check.That(store.Query<DamageRequest>().Count == 0, "dot request settles in the same update");
+    }
+
+    /// <summary>R2：网格重建之间被删除的实体不得让空间查询抛异常。</summary>
+    private static void SpatialQuerySkipsDeleted()
+    {
+        var store = new EntityStore();
+        var grid = new SpatialGrid(64f);
+        var keep = store.CreateEntity(new Position(0, 0, 0));
+        var gone = store.CreateEntity(new Position(1, 1, 0));
+        grid.Insert(keep, 0, 0);
+        grid.Insert(gone, 1, 1);
+        gone.DeleteEntity();
+
+        var circle = new List<Entity>();
+        grid.QueryCircle(0, 0, 10, circle);
+        Check.That(!circle.Contains(gone), "deleted entity excluded from circle query");
+        Check.That(circle.Contains(keep), "live entity returned");
+
+        var rect = new List<Entity>();
+        grid.QueryRect(0, 0, 10, 10, rect);
+        Check.That(!rect.Contains(gone), "deleted entity excluded from rect query");
     }
 
     // ---------------- D Buff / 属性贡献 ----------------

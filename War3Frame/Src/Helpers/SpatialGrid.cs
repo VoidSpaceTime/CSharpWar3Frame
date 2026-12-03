@@ -105,6 +105,7 @@ public class SpatialGrid
 
                 foreach (var entity in list)
                 {
+                    if (entity.IsNull) continue;
                     if (!entity.TryGetComponent<Position>(out var pos)) continue;
 
                     float dx = pos.x - cx;
@@ -140,6 +141,7 @@ public class SpatialGrid
 
                 foreach (var entity in list)
                 {
+                    if (entity.IsNull) continue;
                     if (!entity.TryGetComponent<Position>(out var pos)) continue;
 
                     if (pos.x >= minX && pos.x <= maxX &&
@@ -188,6 +190,7 @@ public class SpatialGrid
 
                 foreach (var entity in list)
                 {
+                    if (entity.IsNull) continue;
                     if (!entity.TryGetComponent<Position>(out var pos)) continue;
 
                     // 点到线段的距离平方
@@ -233,6 +236,7 @@ public class SpatialGrid
 
                 foreach (var entity in list)
                 {
+                    if (entity.IsNull) continue;
                     if (!entity.TryGetComponent<Position>(out var pos)) continue;
 
                     float dx = pos.x - cx;

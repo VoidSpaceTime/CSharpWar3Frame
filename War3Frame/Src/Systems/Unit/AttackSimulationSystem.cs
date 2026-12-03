@@ -34,6 +34,11 @@ public class AttackSimulationSystem : QuerySystem<UnitAttackedRequest>
 
     protected override void OnUpdate()
     {
+        // 每轮开始先清空：上一轮若在结算中途抛异常，残留列表会重放并重复删除。
+        _resolved.Clear();
+        _ranged.Clear();
+        _chainHit.Clear();
+
         Query.ForEachEntity((ref UnitAttackedRequest request, Entity requestEntity) =>
         {
             if (request.attacker.IsNull || request.target.IsNull)
@@ -70,7 +75,7 @@ public class AttackSimulationSystem : QuerySystem<UnitAttackedRequest>
         _ranged.Clear();
 
         foreach (var entity in _resolved)
-            entity.DeleteEntity();
+            if (!entity.IsNull) entity.DeleteEntity();
         _resolved.Clear();
     }
 
