@@ -47,6 +47,19 @@ public static class TriggerActions
             paramS = new[] { buffId },
             paramF = new[] { (float)attrTypeId, (float)modifyType, value, duration },
         };
+
+    /// <summary>让事件主体移动到指定点。</summary>
+    public static TriggerAction Move(float x, float y, float arrivalDistance = 0f)
+        => new() { actionId = 4, paramF = new[] { x, y, arrivalDistance } };
+
+    /// <summary>事件发起者对目标施法；targetUnit 省略时按目标坐标施放。</summary>
+    public static TriggerAction Cast(Entity ability, Entity targetUnit = default, float targetX = 0f, float targetY = 0f)
+        => new()
+        {
+            actionId = 5,
+            paramE = new[] { ability, targetUnit },
+            paramF = new[] { targetX, targetY },
+        };
 }
 
 /// <summary>

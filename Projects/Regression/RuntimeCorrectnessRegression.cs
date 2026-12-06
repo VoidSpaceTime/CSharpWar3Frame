@@ -51,6 +51,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "S1-channel-stops-when-target-lost", ChannelStopsWhenTargetLost));
         tests.Add(new(Group, "S4-slot-behaviors-fire", SlotBehaviorsFireOnGrantAndRemove));
         tests.Add(new(Group, "T1-event-marker-carries-actors", EventMarkerCarriesActors));
+        tests.Add(new(Group, "T2-trigger-actions-write-intents", TriggerActionsWriteIntents));
+        tests.Add(new(Group, "T5-trigger-spec-validation", TriggerSpecValidation));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -510,6 +512,78 @@ internal static class RuntimeCorrectnessRegression
         });
         root.Update(new UpdateTick(.05f, .1f));
         Check.That(hits == 2, "SourceIs matches the death event killer");
+    }
+
+    /// <summary>T2：内置 Move / Cast 动作只写意图组件，交给既有系统消费。</summary>
+    private static void TriggerActionsWriteIntents()
+    {
+        var store = new EntityStore();
+        var root = new SystemRoot(store);
+        root.Add(new TriggerSystem());
+
+        var caster = Caster(store);
+        var mover = Caster(store);
+
+        TriggerHelper.Register(store, b => b
+            .OnEvent<UnitDiedEvent>()
+            .When(TriggerConditions.TargetIs(mover))
+            .Once()
+            .Then(TriggerActions.Move(100f, 200f, 10f)));
+
+        var died = store.CreateEntity(new UnitDiedEvent { unit = mover, source = caster });
+        died.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+            source = caster,
+            target = mover
+        });
+        root.Update(new UpdateTick(.05f, .05f));
+
+        var move = mover.GetComponent<MoveCommand>();
+        Check.Near(move.targetX, 100, "move action writes destination X");
+        Check.Near(move.targetY, 200, "move action writes destination Y");
+        Check.Near(move.arrivalDistance, 10, "move action writes arrival radius");
+
+        var ability = Ability(store, "t2-cast", range: 500, castPoint: 0);
+        TriggerHelper.Register(store, b => b
+            .OnEvent<UnitDiedEvent>()
+            .When(TriggerConditions.TargetIs(mover))
+            .Once()
+            .Then(TriggerActions.Cast(ability, mover)));
+
+        var diedAgain = store.CreateEntity(new UnitDiedEvent { unit = mover, source = caster });
+        diedAgain.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+            source = caster,
+            target = mover
+        });
+        root.Update(new UpdateTick(.05f, .1f));
+
+        Check.That(caster.HasComponent<CastRequest>(), "cast action writes a request on the event source");
+        Check.That(caster.GetComponent<CastRequest>().ability == ability, "cast action carries the ability");
+    }
+
+    /// <summary>T5：注册时校验内置条件/动作参数，配置错误立即抛出且不创建规则实体。</summary>
+    private static void TriggerSpecValidation()
+    {
+        var store = new EntityStore();
+        var rejected = false;
+        try
+        {
+            TriggerHelper.Register(store, new TriggerSpec
+            {
+                eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+                actions = new[] { new TriggerAction { actionId = 3 } }
+            });
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Check.That(rejected, "invalid BuffApply params are rejected at registration");
+        Check.That(store.Query<TriggerSpec>().Count == 0, "rejected rule is not created");
     }
 
     // ---------------- B tick 中断异常 ----------------

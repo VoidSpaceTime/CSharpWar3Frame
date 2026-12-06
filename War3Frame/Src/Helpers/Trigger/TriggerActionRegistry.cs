@@ -27,6 +27,10 @@ public static class TriggerActionRegistry
         _names.Add(2, nameof(Heal));
         _handlers.Add(3, BuffApply);
         _names.Add(3, nameof(BuffApply));
+        _handlers.Add(4, Move);
+        _names.Add(4, nameof(Move));
+        _handlers.Add(5, Cast);
+        _names.Add(5, nameof(Cast));
     }
 
     /// <summary>注册自定义动作，返回分配的动作 id。</summary>
@@ -113,6 +117,49 @@ public static class TriggerActionRegistry
         });
     }
 
+    /// <summary>
+    /// 内置：让事件主体移动到指定点（paramF[0]=x、paramF[1]=y、paramF[2]=到达半径）。
+    /// 只写 MoveCommand，原生命令由 Move/Native 层执行。
+    /// </summary>
+    private static void Move(TriggerContext ctx, TriggerAction a)
+    {
+        var mover = TriggerConditionRegistry.GetEventTarget(ctx);
+        if (mover.IsNull)
+            return;
+
+        mover.AddComponent(new MoveCommand
+        {
+            targetX = GetF(a.paramF, 0),
+            targetY = GetF(a.paramF, 1),
+            arrivalDistance = GetF(a.paramF, 2),
+            reason = MoveReason.PlayerCommand,
+            orderType = MoveOrderType.Move,
+            commandToken = War3Frame.Src.Systems.Unit.MoveSystem.NextCommandToken(),
+            issued = false
+        });
+    }
+
+    /// <summary>
+    /// 内置：事件发起者施法（paramE[0]=技能实体，paramE[1]=目标单位可选；
+    /// paramF[0]=目标 x、paramF[1]=目标 y）。只写 CastRequest，由施法系统消费。
+    /// </summary>
+    private static void Cast(TriggerContext ctx, TriggerAction a)
+    {
+        var caster = TriggerConditionRegistry.GetEventSource(ctx);
+        var ability = GetE(a.paramE, 0);
+        if (caster.IsNull || ability.IsNull)
+            return;
+
+        caster.AddComponent(new CastRequest
+        {
+            ability = ability,
+            targetUnit = GetE(a.paramE, 1),
+            targetX = GetF(a.paramF, 0),
+            targetY = GetF(a.paramF, 1)
+        });
+    }
+
     private static float GetF(float[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : 0f;
     private static string GetS(string[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] ?? string.Empty : string.Empty;
+    private static Entity GetE(Entity[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : default;
 }
