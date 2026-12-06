@@ -10,6 +10,10 @@ internal static class GeneratorRegression
     internal static void Register(List<RegressionCase> tests)
     {
         tests.Add(new("generator", "consumer-types-literals-idempotence", Consumer));
+        tests.Add(new("generator", "record-templates-register", RecordTemplates));
+        tests.Add(new("generator", "record-declaration-diagnostics", RecordDiagnostics));
+        tests.Add(new("generator", "record-system-bases", RecordSystemBases));
+        tests.Add(new("generator", "required-member-templates", RequiredMemberTemplates));
         tests.Add(new("generator", "empty-consumer", Empty));
         tests.Add(new("generator", "source-diagnostics", Diagnostics));
         tests.Add(new("generator", "real-project-templates", RealTemplates));
@@ -69,6 +73,147 @@ internal static class GeneratorRegression
 
     private static void Empty() => Initialize(Generate("public class Empty {}").Compilation);
 
+    /// <summary>记录类与普通类共用三个模板注册表，保持排序和幂等。</summary>
+    private static void RecordTemplates()
+    {
+        const string source = """
+            using Friflo.Engine.ECS;
+            using War3Frame.TemplateInit;
+
+            [UnitTemplate("regression:record-z-class")]
+            public sealed class PlainUnit : IUnitTemplate { public void Configure(Entity entity) {} }
+
+            [UnitTemplate("regression:record-a-unit")]
+            public sealed partial record UnitRecord {
+                public static int Constructed;
+                public UnitRecord() { Constructed++; }
+            }
+            public sealed partial record UnitRecord : IUnitTemplate { public void Configure(Entity entity) {} }
+
+            [AbilityTemplate("regression:record-ability")]
+            public sealed record class AbilityRecord : IAbilityTemplate { public void Configure(Entity entity, int level) {} }
+
+            namespace Example {
+                public class Outer {
+                    [ItemTemplate("regression:record-item")]
+                    public sealed record ItemRecord : IItemTemplate { public void Configure(Entity entity) {} }
+                }
+            }
+            """;
+        var (output, result) = Generate(source);
+        Check.That(!result.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), "valid record templates have no errors");
+        var assembly = Initialize(output);
+        Check.That(UnitTemplate.HasTemplate("regression:record-a-unit")
+            && UnitTemplate.HasTemplate("regression:record-z-class")
+            && AbilityTemplate.HasTemplate("regression:record-ability")
+            && ItemTemplate.HasTemplate("regression:record-item"), "registrar registers all record templates alongside class templates");
+        Check.That((int)assembly.GetType("UnitRecord")!.GetField("Constructed")!.GetValue(null)! == 1,
+            "partial record template constructed once");
+
+        var registrar = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("ProjectTemplateRegistration.g.cs", StringComparison.Ordinal)).ToString();
+        var recordIndex = registrar.IndexOf("\"regression:record-a-unit\"", StringComparison.Ordinal);
+        var classIndex = registrar.IndexOf("\"regression:record-z-class\"", StringComparison.Ordinal);
+        Check.That(recordIndex >= 0 && classIndex > recordIndex, "record and class templates keep ordinal registration order");
+        var (_, repeated) = Generate(source);
+        Check.That(result.GeneratedTrees.Select(t => t.ToString()).SequenceEqual(repeated.GeneratedTrees.Select(t => t.ToString())),
+            "record registration output remains deterministic");
+    }
+
+    /// <summary>非法记录类模板和消费者系统报告既有定位诊断。</summary>
+    private static void RecordDiagnostics()
+    {
+        var (_, result) = Generate("""
+            using Friflo.Engine.ECS;
+            using War3Frame.Systems;
+            using War3Frame.TemplateInit;
+
+            [ItemTemplate("regression:record-no-default")]
+            public sealed record ItemWithoutDefault(int Value) : IItemTemplate { public void Configure(Entity entity) {} }
+
+            [SystemRegister(SystemKind.Interval)]
+            public sealed record ExternalRecordSystem;
+            """);
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN001" && d.Location.IsInSource
+            && d.GetMessage().Contains("parameterless constructor")), "record without default constructor is diagnosed");
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN004" && d.Location.IsInSource),
+            "consumer record system is rejected at its declaration");
+    }
+
+    /// <summary>记录系统即便声明了普通系统基类，也不能生成注册代码。</summary>
+    private static void RecordSystemBases()
+    {
+        var invalid = Generate(
+            "global using System;",
+            CompilationTest.Read("War3Frame/Src/Systems/SystemRegisterAttribute.cs"),
+            """
+            using Friflo.Engine.ECS.Systems;
+            using War3Frame.Systems;
+            namespace War3Frame {
+                public static partial class Game {
+                    private static readonly RecordingRoot Root = new();
+                    static partial void RegisterGeneratedSystems();
+                    static partial void RegisterGeneratedSchema();
+                    public static string[] Register() { RegisterGeneratedSystems(); return Root.Calls.ToArray(); }
+                }
+                public class RecordingRoot {
+                    public readonly System.Collections.Generic.List<string> Calls = new();
+                    public void Add(BaseSystem system) => Calls.Add(system.GetType().FullName);
+                    public void Add(BaseSystem system, float delay) => Calls.Add(system.GetType().FullName);
+                }
+            }
+            [SystemRegister(SystemKind.Interval)]
+            public class OrdinarySystem : QuerySystem<War3Frame.Duration> { protected override void OnUpdate() {} }
+            [War3Frame.Systems.SystemRegister(War3Frame.Systems.SystemKind.Interval)]
+            public sealed partial record InvalidRecordSystem : OrdinarySystem;
+            """);
+
+        Check.That(invalid.Result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("record")),
+            "record system with a class base is diagnosed at its declaration");
+        var generated = invalid.Result.GeneratedTrees.Select(t => t.ToString())
+            .Single(t => t.Contains("RegisterGeneratedSystems"));
+        Check.That(!generated.Contains("InvalidRecordSystem"), "no registration is generated for the rejected record system");
+    }
+
+    /// <summary>必填成员无法被无参构造满足时，在声明处诊断而不是生成非法代码。</summary>
+    private static void RequiredMemberTemplates()
+    {
+        var (_, invalid) = Generate("""
+            using Friflo.Engine.ECS;
+            using War3Frame.TemplateInit;
+
+            [UnitTemplate("regression:required-rejected")]
+            public sealed record RequiredUnit : IUnitTemplate {
+                public required int Value { get; init; }
+                public void Configure(Entity entity) {}
+            }
+            """);
+        Check.That(invalid.Diagnostics.Any(d => d.Id == "WFGEN001" && d.Location.IsInSource
+            && d.GetMessage().Contains("required")),
+            "required members without SetsRequiredMembers are diagnosed at the declaration");
+        var registrar = invalid.GeneratedTrees.Select(t => t.ToString())
+            .Single(t => t.Contains("ProjectTemplateRegistration"));
+        Check.That(!registrar.Contains("RequiredUnit"), "rejected required-member template is not registered");
+
+        var (output, accepted) = Generate("""
+            using Friflo.Engine.ECS;
+            using War3Frame.TemplateInit;
+
+            [UnitTemplate("regression:required-satisfied")]
+            public sealed record SatisfiedUnit : IUnitTemplate {
+                public required int Value { get; init; }
+                [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+                public SatisfiedUnit() { Value = 1; }
+                public void Configure(Entity entity) {}
+            }
+            """);
+        Check.That(!accepted.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error),
+            "constructor satisfying required members is accepted");
+        Initialize(output);
+        Check.That(UnitTemplate.HasTemplate("regression:required-satisfied"),
+            "required-member template with SetsRequiredMembers registers");
+    }
+
     private static void FrameworkSystems()
     {
         // Attribute 与 Game 在被编译程序集内，走框架生成路径；实际系统基类来自 Friflo。
@@ -117,6 +262,12 @@ internal static class GeneratorRegression
             public class InvalidSystem {}
             """).ToArray());
         Check.That(invalid.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource), "invalid framework system diagnosed at source");
+        var (_, invalidRecord) = Generate(sources.Append("""
+            [War3Frame.Systems.SystemRegister(War3Frame.Systems.SystemKind.Interval)]
+            public sealed record InvalidRecordSystem;
+            """).ToArray());
+        Check.That(invalidRecord.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("BaseSystem")), "unsupported framework record system is diagnosed at source");
         var schema = result.GeneratedTrees.Select(t => t.ToString()).Single(t => t.Contains("RegisterGeneratedSchema"));
         Check.That(schema.Split("CreateSchema").Length - 1 == 1, "framework creates schema exactly once");
     }

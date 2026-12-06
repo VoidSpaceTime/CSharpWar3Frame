@@ -17,8 +17,9 @@ public sealed class SystemGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var systems = context.SyntaxProvider.ForAttributeWithMetadataName("War3Frame.Systems.SystemRegisterAttribute",
-            static (node, _) => node is ClassDeclarationSyntax,
-            static (ctx, _) => (INamedTypeSymbol)ctx.TargetSymbol).Collect();
+            static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
+            static (ctx, _) => (INamedTypeSymbol)ctx.TargetSymbol)
+            .Where(static symbol => symbol.TypeKind == TypeKind.Class).Collect();
         context.RegisterSourceOutput(context.CompilationProvider.Combine(systems),
             static (ctx, input) => Generate(ctx, input.Left, input.Right));
     }
@@ -48,6 +49,8 @@ public sealed class SystemGenerator : IIncrementalGenerator
                 continue;
             }
             var error = RegistrationSymbols.ConstructionError(entry.Symbol, compilation);
+            // 记录类不能作为系统：其声明基类即使是普通系统，也不得生成注册代码。
+            if (entry.Symbol.IsRecord) error = "record systems are not supported";
             var current = entry.Symbol.BaseType;
             while (current != null && current.ToDisplayString() != "Friflo.Engine.ECS.Systems.BaseSystem") current = current.BaseType;
             if (current == null) error = "must derive from BaseSystem";

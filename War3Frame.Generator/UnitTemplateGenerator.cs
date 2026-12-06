@@ -20,9 +20,10 @@ public sealed class UnitTemplateGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var classes = context.SyntaxProvider.CreateSyntaxProvider(
-            static (node, _) => node is ClassDeclarationSyntax { AttributeLists.Count: > 0 },
-            static (ctx, _) => ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node) as INamedTypeSymbol)
-            .Where(static symbol => symbol != null).Collect();
+            static (node, _) => node is TypeDeclarationSyntax { AttributeLists.Count: > 0 }
+                                && node is (ClassDeclarationSyntax or RecordDeclarationSyntax),
+            static (ctx, _) => ctx.SemanticModel.GetDeclaredSymbol((TypeDeclarationSyntax)ctx.Node) as INamedTypeSymbol)
+            .Where(static symbol => symbol is { TypeKind: TypeKind.Class }).Collect();
         context.RegisterSourceOutput(context.CompilationProvider.Combine(classes),
             static (ctx, input) => Generate(ctx, input.Left, input.Right));
     }
@@ -102,8 +103,27 @@ internal static class RegistrationSymbols
         for (var current = type; current != null; current = current.ContainingType)
             if (current.Arity != 0 || current.IsFileLocal) return "generic or file-local types cannot be registered";
         if (!compilation.IsSymbolAccessibleWithin(type, compilation.Assembly)) return "type is inaccessible from generated registration";
-        if (!type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly)))
-            return "an accessible parameterless constructor is required";
+        var constructor = type.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0
+            && compilation.IsSymbolAccessibleWithin(c, compilation.Assembly));
+        if (constructor == null) return "an accessible parameterless constructor is required";
+        // 生成的 new T() 无法初始化 required 成员，除非构造器声明 SetsRequiredMembers。
+        if (HasRequiredMembers(type) && !SetsRequiredMembers(constructor))
+            return "required members need a parameterless constructor with SetsRequiredMembers";
         return null;
     }
+
+    /// <summary>检查类型及其基类是否声明了 required 字段或属性。</summary>
+    private static bool HasRequiredMembers(INamedTypeSymbol type)
+    {
+        for (var current = type; current != null; current = current.BaseType)
+            foreach (var member in current.GetMembers())
+                if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
+                    return true;
+        return false;
+    }
+
+    /// <summary>检查构造器是否标注 SetsRequiredMembers。</summary>
+    private static bool SetsRequiredMembers(IMethodSymbol constructor) =>
+        constructor.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() ==
+            "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
 }

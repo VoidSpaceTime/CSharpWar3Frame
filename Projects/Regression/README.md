@@ -15,9 +15,9 @@ dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll
 |---|---|
 | `existing` | 直接复用 test/Scripts/Process 中带 `Initialize(JPlayer)` 的纯 ECS 场景（当前 14 个） |
 | `runtime` | 调度、Once、Buff、属性 Store、阵营过滤、光环、装备、技能等级、同步身份、空间索引及默认注册；伤害后处理（吸血/反射/护盾）、远程攻击、弹道过期、单位复活与单位池、JassVM 参数槽、原生桥接补全；句柄引用 fastcall 转换桩（x86 子进程核对寄存器、栈参数与页保护，64 位进程拒绝执行） |
-| `generator` | 实际 Roslyn 生成器与编译输出；框架/消费者、零模板、符号、字符串、诊断及顺序 |
+| `generator` | 实际 Roslyn 生成器与编译输出；框架/消费者、零模板、普通类与记录类模板、符号、字符串、诊断及顺序 |
 | `native-projection` | 编译原样 Native 系统源码，以记录器替换原生函数，检查 ECS 投影和调用顺序 |
-| `build` | 真实受控子进程、构建失败注入、文件同步（含 WE 地图未变时的入包输入、显式缓存和刷新失败）、资源转换的实际 MSBuild 输入、模型缓冲区；关键属性在 Debug/Release × AnyCPU/x86/x64 下的实际 MSBuild 求值；特殊路径下的真实发布与缓存重建 |
+| `build` | 真实受控子进程（含工具进程树清理和启动器超时保留客户端）、构建失败注入、文件同步（含 WE 地图未变时的入包输入、显式缓存和刷新失败）、资源转换的实际 MSBuild 输入、模型缓冲区；关键属性在 Debug/Release × AnyCPU/x86/x64 下的实际 MSBuild 求值；特殊路径下的真实发布与缓存重建 |
 | `integration` | 实际 CLI 退出码（读取与宿主同配置的 CLI 产物）、New 脚手架和 test 的 win-x86 JIT publish、以 Release 地图构建的 AOT 参数还原并编译 test（不含 ILC）、ModelFormat 非交互运行 |
 | `item-ground` | 地面物品创建、拾取成功、同帧创建并拾取、超距与无空槽失败、地面直接挂载 |
 | `item-cost` | 物品受控销毁请求、伴随技能安全删除 |

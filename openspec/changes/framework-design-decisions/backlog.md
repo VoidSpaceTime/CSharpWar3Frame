@@ -6,10 +6,10 @@
 
 | 级别 | 位置 | 问题 |
 |---|---|---|
-| P2 | `Run.cs:131-140`、`Execution/ProcessRunner.cs` | 启动器按 30 s 超时并重定向输出，超时杀进程树；若 YDWEConfig 不立即退出，游戏可能被一并结束（需运行时确认） |
+| P2 | `Run.cs`、`Execution/ProcessRunner.cs` | 启动器超时连带结束已启动客户端的问题已由 `protect-client-on-launcher-timeout` 修复并归档；真实替身验证启动器清理不终止客户端，其他工具仍清理进程树 |
 | P2 | `Run.cs`、`AssetManifest.cs` | 发布路径分隔/误解码问题已由 `fix-publish-msbuild-path-escaping` 修复并归档；实际 SDK 回归覆盖项目根目录分号/逗号、暂存目录字面 `%3B` 和缓存重建 |
-| P2 | `SystemGenerator.cs:20`、`UnitTemplateGenerator.cs:23` | 只认 `ClassDeclarationSyntax`，`record` 模板被静默忽略（谓词已核实） |
-| P3 | 同上 | 管线输出 `INamedTypeSymbol` 并组合 `CompilationProvider`，增量缓存每次失效；注册入口为 `static partial void`，生成缺失时无编译错误 |
+| P2 | `SystemGenerator.cs`、`UnitTemplateGenerator.cs` | `record` 模板及系统声明被静默忽略的问题已由 `discover-record-registrations` 修复并归档 |
+| P3 | 两个注册生成器 | 管线输出 `INamedTypeSymbol` 并组合 `CompilationProvider`，增量缓存每次失效；注册入口为 `static partial void`，生成缺失时无编译错误 |
 | P3 | `CSharpWar3FrameConsole.csproj`、`ApplicationBuilderExtensions.cs` | `appsettings.yml` 为 `CopyToOutputDirectory=Always`，覆盖 bin 中的用户修改；“pwd 为空取 exe 目录”的注释与实现不符 |
 | P3 | `CSharpWar3Frame/Program.cs:27` | `-b` 帮助写 Debug，实际 `-c Release`；无 Ctrl+C 处理，残留 staging 与 `Maps/Test/X.<guid>.w3x` |
 | P3 | Template callback | ANSI `LoadLibraryA`/`SetDllDirectoryA`，路径含中文时 JIT 可能加载失败 |
