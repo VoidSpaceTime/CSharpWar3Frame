@@ -4,15 +4,15 @@ war3: "C:/Games/war3"
 
 # 框架根目录（设置空则自动定为exe工具执行所在目录）
 # Framework root directory (set empty to automatically specify the directory where the exe tool is executed)
-pwd: "C:/Users/Space/Documents/CSharp/CSharp/CSharpWar3Frame"
+pwd: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame"
 
 # WE工具目录（缺少 bin/YDWEConfig.exe 时 Run 直接拉起 war3.exe）
 # WE tool catalogue
-we: "C:/Users/Space/Documents/CSharp/CSharp/CSharpWar3Frame/Vendor/we"
+we: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame/Vendor/we"
 
 # w3x2lni工具目录
 # w3x2lni tools directory
-w3x2lni: "C:/Users/Space/Documents/CSharp/CSharp/CSharpWar3Frame/Vendor/w3x2lni"
+w3x2lni: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame/Vendor/w3x2lni"
 
 # assets资源目录
 # assets resource directory
