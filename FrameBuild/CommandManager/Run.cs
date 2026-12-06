@@ -160,7 +160,7 @@ public partial class CommandManager
                 if (i + 1 < count) await Task.Delay(LaunchInterval, cancellationToken).ConfigureAwait(false);
                 continue;
             }
-            var args = new List<string> { "-launchwar3", game };
+            var args = new List<string> { "-launchwar3", game, "-window" };
             if (map != null) args.AddRange(["-loadfile", map]);
             var before = ClientProcessIds(processName);
             var result = await ProcessRunner.RunAsync(new ProcessRequest(launcher, args, Config.We, TimeSpan.FromSeconds(30)), cancellationToken).ConfigureAwait(false);

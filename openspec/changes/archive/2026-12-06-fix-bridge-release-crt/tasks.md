@@ -15,5 +15,5 @@
 
 - [x] 2.1 Release DLL 只导入 `VCRUNTIME140.dll`
 - [x] 2.2 `build` 组 12/12
-- [ ] 2.3 JIT 客户端实跑（需用户批准，未执行）
+- [x] 2.3 JIT 客户端实跑：Release 桥加载成功，日志 `ECSInit OK`、`War3Init OK`、`players=16`、`handle ref: 1 -> 2 -> 1`、ticks 400+
 - [x] 2.4 `openspec validate fix-bridge-release-crt --strict`；写 `summary.md`
