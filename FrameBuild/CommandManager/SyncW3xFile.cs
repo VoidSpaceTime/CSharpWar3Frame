@@ -1,4 +1,5 @@
 using Serilog;
+using War3FrameBuild.Execution;
 using War3FrameBuild.Extension;
 
 namespace War3FrameBuild.CommandManager;
@@ -7,17 +8,44 @@ public partial class CommandManager
 {
     public void SyncW3xFile(bool isCache)
     {
-        var marker = Path.Combine(TempProjectBuildPath, ".we");
-        if (File.Exists(marker))
+        var markerPath = Path.Combine(TempProjectBuildPath, ".we");
+        if (!File.Exists(markerPath))
         {
-            UnpackWeW3xFile();
-            TempResourceToProject();
-            // 解包和所有回同步都成功后才消费标记，失败可恢复重试。
-            File.Delete(marker);
-            Log.Information("WE 地图修改已同步到项目");
+            if (!isCache) ProjectResourceToTemp();
+            return;
         }
-        else if (!isCache)
-            ProjectResourceToTemp();
+
+        // 地图自 WE 打开后未变化：只消费标记，不解包也不回写。
+        var saved = WeMarker.TryRead(markerPath);
+        var map = Path.Combine(Temp, ProjectName + ".w3x");
+        if (saved != null && File.Exists(map) && ContentHasher.OfFile(map) == saved.MapHash)
+        {
+            File.Delete(markerPath);
+            Log.Information("地图自上次 WE 打开后未变化，跳过回同步");
+            return;
+        }
+
+        // 旧格式标记无法判断项目侧状态，按「已改变」处理。
+        var projectW3x = Path.Combine(PwdProject, "w3x");
+        var projectChanged = saved == null
+                             || !Directory.Exists(projectW3x)
+                             || ContentHasher.OfDirectory(projectW3x) != saved.ProjectHash;
+        if (projectChanged) BackupProjectW3x(projectW3x);
+
+        UnpackWeW3xFile();
+        TempResourceToProject();
+        // 解包和所有回同步都成功后才消费标记，失败可恢复重试。
+        File.Delete(markerPath);
+        Log.Information("WE 地图修改已同步到项目");
+    }
+
+    /// <summary>回写会删除项目侧多余文件；冲突时先整体备份，日志给出路径由用户处理。</summary>
+    private void BackupProjectW3x(string projectW3x)
+    {
+        if (!Directory.Exists(projectW3x)) return;
+        var backup = Path.Combine(Temp, ProjectName + ".backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+        DirectoryExtensions.CopyDir(projectW3x, backup);
+        Log.Warning("项目 w3x 在 WE 打开后被修改，已备份到 {Path}", backup);
     }
 
     public void PackWeW3xFile()

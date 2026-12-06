@@ -27,6 +27,8 @@ internal static class BuildRegression
         tests.Add(new("build", "artifact-promotion-rollback", PromotionRollback));
         tests.Add(new("build", "real-callback-contract", RealCallbackContract));
         tests.Add(new("build", "pack-mode-is-obj", PackModeUnified));
+        tests.Add(new("build", "we-marker-content-hash", WeMarkerContentHash));
+        tests.Add(new("build", "bridge-template-release-crt", BridgeTemplateReleaseCrt));
     }
 
     /// <summary>用仓库内三份真实 callback 走 Run，核对声明改写、模式切换与行尾保持。</summary>
@@ -98,6 +100,69 @@ internal static class BuildRegression
             Check.That(await manager.Run(false, true), mode + " run succeeds");
             Check.That(packModes.Count == 1 && packModes[0] == "obj", mode + " packs with obj");
         }
+    }
+
+    /// <summary>WE 标记按内容判断：地图未变不回写；项目与地图都变时先备份。</summary>
+    private static void WeMarkerContentHash()
+    {
+        using var fixture = new Fixture();
+        var manager = fixture.Manager;
+        var projectW3x = Path.Combine(manager.PwdProject, "w3x");
+        Fixture.Write(Path.Combine(projectW3x, "table", "unit.ini"), "v1");
+        manager.ProjectResourceToTemp();
+        var map = Path.Combine(manager.Temp, manager.ProjectName + ".w3x");
+        Fixture.Write(map, "packed-v1");
+        var marker = Path.Combine(manager.TempProjectBuildPath, ".we");
+
+        string Snapshot() => new WeMarker(ContentHasher.OfFile(map), ContentHasher.OfDirectory(projectW3x)).Serialize();
+        void FakeSuccess(System.Action onCall)
+            => manager.ProcessRunner = new FakeRunner(_ => { onCall(); return new(0, "", ""); });
+
+        // 1. 地图未变：不解包、不回写
+        Fixture.Write(marker, Snapshot());
+        var calls = 0;
+        FakeSuccess(() => calls++);
+        manager.SyncW3xFile(false);
+        Check.That(calls == 0 && !File.Exists(marker), "unchanged map skips unpack");
+        Check.That(File.ReadAllText(Path.Combine(projectW3x, "table", "unit.ini")) == "v1", "project untouched");
+
+        // 2. 地图变、项目未变：回写且不备份
+        Fixture.Write(marker, Snapshot());
+        Fixture.Write(map, "packed-v2");
+        calls = 0;
+        FakeSuccess(() => calls++);
+        manager.SyncW3xFile(false);
+        Check.That(calls == 1, "changed map triggers unpack");
+        Check.That(Directory.GetDirectories(manager.Temp, manager.ProjectName + ".backup-*").Length == 0,
+            "no backup when project unchanged");
+
+        // 3. 地图与项目都变：先备份项目侧
+        Fixture.Write(marker, Snapshot());
+        Fixture.Write(map, "packed-v3");
+        Fixture.Write(Path.Combine(projectW3x, "table", "unit.ini"), "v2");
+        manager.SyncW3xFile(false);
+        var backups = Directory.GetDirectories(manager.Temp, manager.ProjectName + ".backup-*");
+        Check.That(backups.Length == 1, "conflict creates exactly one backup");
+        Check.That(File.ReadAllText(Path.Combine(backups[0], "table", "unit.ini")) == "v2",
+            "backup captures project state");
+
+        // 4. 旧格式标记按冲突处理
+        Fixture.Write(marker, "pending");
+        Fixture.Write(map, "packed-v4");
+        manager.SyncW3xFile(false);
+        Check.That(Directory.GetDirectories(manager.Temp, manager.ProjectName + ".backup-*").Length == 2,
+            "legacy marker also backs up");
+    }
+
+    /// <summary>Template 的 JIT 桥必须是 Release 构建：只允许可再发行 CRT，不得依赖调试版。</summary>
+    private static void BridgeTemplateReleaseCrt()
+    {
+        var path = Path.Combine(CompilationTest.Repository, "FrameBuild", "Template", "BridgeToJIT.dll");
+        Check.That(File.Exists(path), "template bridge exists");
+        var text = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+        Check.That(!text.Contains("VCRUNTIME140D.dll") && !text.Contains("ucrtbased.dll"),
+            "template bridge does not import debug CRT");
+        Check.That(text.Contains("VCRUNTIME140.dll"), "template bridge uses redistributable CRT");
     }
 
     /// <summary>模拟 publish 产物与 w2l 打包产物，供 Run 走完流水线。</summary>

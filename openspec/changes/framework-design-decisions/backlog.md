@@ -78,6 +78,12 @@
 | B3 | P1 | `.we` 标记改为记录打包地图与项目 `w3x/` 的 SHA256；地图未变不回写，双方都变先备份到 `.temp/<project>.backup-<时间戳>/` 再回写；旧格式标记按冲突处理 | `fix-run-pipeline-gaps` §B3 |
 | B4 | P2 | `AllowUnsafeBlocks`（FastMDX）与 `IsAotCompatible`（War3Frame）移出 `AnyCPU` 条件块，使 `-p:Platform=x86` 下仍生效 | `fix-run-pipeline-gaps` §B4 |
 
+状态（2026-12-06）：
+
+- **B2 已完成**：`fix-bridge-release-crt`，Template 换为 Release|Win32，仅导入 `VCRUNTIME140.dll`。
+- **B3 已完成**：`fix-we-marker-content-hash`，`.we` 记录地图与项目摘要，冲突先备份。
+- **B4 未处理**：`AllowUnsafeBlocks` / `IsAotCompatible` 仍写在 AnyCPU 条件块内。
+
 每项均需先写失败回归（原 tasks 1.2–1.4），再实施。
 
 

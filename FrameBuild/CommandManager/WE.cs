@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Serilog;
+using War3FrameBuild.Execution;
 
 namespace War3FrameBuild.CommandManager;
 
@@ -35,8 +36,16 @@ public partial class CommandManager
         if (map != null) { start.ArgumentList.Add("-loadfile"); start.ArgumentList.Add(map); }
         using var process = Process.Start(start);
         if (process == null) return false;
-        if (map != null) File.WriteAllText(Path.Combine(TempProjectBuildPath, ".we"), "");
+        if (map != null) File.WriteAllText(Path.Combine(TempProjectBuildPath, ".we"), WriteMarker(map));
         Log.Information("WE 编辑器已启动");
         return true;
+    }
+
+    /// <summary>写入地图与项目 w3x 的内容摘要，供下次回同步判断是否真的有变化。</summary>
+    private string WriteMarker(string map)
+    {
+        var projectW3x = Path.Combine(PwdProject, "w3x");
+        var marker = new WeMarker(ContentHasher.OfFile(map), ContentHasher.OfDirectory(projectW3x));
+        return marker.Serialize();
     }
 }
