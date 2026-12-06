@@ -47,21 +47,48 @@ public static class AbilitySlotHelper
     /// </summary>
     public static Entity AttachAbilityToSlot(Entity unit, Entity ability, int slotIndex)
     {
-        // 直接实现逻辑，不再转发
+        if (!TryAttachCore(unit, ability, slotIndex, out var error))
+            throw new InvalidOperationException(error);
+        return ability;
+    }
+
+    /// <summary>
+    ///     技能挂载的共享实现：校验 → 写归属/槽位 → 触发 OnGranted。
+    ///     同步入口与请求工作流都走这里，避免两条路径行为分叉。
+    /// </summary>
+    internal static bool TryAttachCore(Entity unit, Entity ability, int slotIndex, out string? error)
+    {
+        error = null;
+
         if (!unit.TryGetComponent<AbilitySlotContainer>(out var container))
-            throw new InvalidOperationException($"单位 {unit.Id} 没有 AbilitySlotContainer 组件");
+        {
+            error = $"单位 {unit.Id} 没有 AbilitySlotContainer 组件";
+            return false;
+        }
 
         if (ability.IsNull || !ability.TryGetComponent<AbilityBase>(out _))
-            throw new InvalidOperationException($"实体 {ability.Id} 不是合法技能实体");
+        {
+            error = "技能实体无效";
+            return false;
+        }
 
         if (slotIndex < 0 || slotIndex >= container.maxSlots)
-            throw new InvalidOperationException($"槽位索引 {slotIndex} 超出范围 [0, {container.maxSlots})");
+        {
+            error = $"槽位索引 {slotIndex} 超出范围 [0, {container.maxSlots})";
+            return false;
+        }
 
         if (IsSlotOccupied(unit, slotIndex))
-            throw new InvalidOperationException($"槽位 {slotIndex} 已被占用");
+        {
+            error = $"槽位 {slotIndex} 已被占用";
+            return false;
+        }
 
         if (ability.TryGetComponent<AbilityOwner>(out var owner) && !owner.owner.IsNull)
-            throw new InvalidOperationException($"技能 {ability.Id} 已经装配到单位 {owner.owner.Id}");
+        {
+            error = $"技能 {ability.Id} 已经装配到单位 {owner.owner.Id}";
+            return false;
+        }
 
         ability.AddComponent(new AbilitySlotIndex { slotIndex = slotIndex });
         ability.AddComponent(new AbilityOwner(unit));
@@ -83,7 +110,8 @@ public static class AbilitySlotHelper
         container.currentCount++;
         unit.AddComponent(container);
 
-        return ability;
+        AbilityEffectHelper.TriggerBehaviorEffect(unit, ability, AbilityBehaviorTrigger.OnGranted, unit);
+        return true;
     }
 
     /// <summary>
@@ -119,15 +147,25 @@ public static class AbilitySlotHelper
     /// <returns>是否成功移除</returns>
     public static bool RemoveAbilityFromSlot(Entity unit, int slotIndex)
     {
+        return TryRemoveCore(unit, slotIndex, destroyAbility: true);
+    }
+
+    /// <summary>
+    ///     技能移除的共享实现：扣计数 → 触发 OnRemoved → 解除归属/槽位 → 按需销毁。
+    ///     同步入口与请求工作流都走这里。
+    /// </summary>
+    internal static bool TryRemoveCore(Entity unit, int slotIndex, bool destroyAbility)
+    {
         var ability = GetAbilityAtSlot(unit, slotIndex);
         if (ability == null) return false;
 
-        // 直接实现逻辑
         if (unit.TryGetComponent<AbilitySlotContainer>(out var container))
         {
             container.currentCount = Math.Max(0, container.currentCount - 1);
             unit.AddComponent(container);
         }
+
+        AbilityEffectHelper.TriggerBehaviorEffect(unit, ability.Value, AbilityBehaviorTrigger.OnRemoved, unit);
 
         DetachRuntime(ability.Value);
         ability.Value.RemoveComponent<AbilityOwner>();
@@ -137,7 +175,8 @@ public static class AbilitySlotHelper
             mountType = AbilityMountType.NonSlot
         });
 
-        Helpers.AbilityHelper.RemoveAbility(ability.Value);
+        if (destroyAbility)
+            Helpers.AbilityHelper.RemoveAbility(ability.Value);
 
         return true;
     }

@@ -366,7 +366,6 @@ internal static class ItemCompanionCastCleanup
         unit.RemoveComponent<MoveExecutionState>();
         unit.RemoveComponent<MoveOutcome>();
         unit.RemoveTag<MovingTag>();
-        unit.RemoveTag<MovingForCastTag>();
     }
 
     private static void RestoreReady(Entity companion)

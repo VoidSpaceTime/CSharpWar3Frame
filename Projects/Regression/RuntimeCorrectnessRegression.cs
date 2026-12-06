@@ -49,6 +49,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "R4-negative-regen-kills", NegativeRegenDepletionKills));
         tests.Add(new(Group, "R5-sync-format-culture-independent", SyncFormatIsCultureIndependent));
         tests.Add(new(Group, "S1-channel-stops-when-target-lost", ChannelStopsWhenTargetLost));
+        tests.Add(new(Group, "S4-slot-behaviors-fire", SlotBehaviorsFireOnGrantAndRemove));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -420,6 +421,46 @@ internal static class RuntimeCorrectnessRegression
 
         Check.That(pointer.HasComponent<CastState>() && pointer.HasComponent<ChannelState>(),
             "a point channel is not interrupted by target checks");
+    }
+
+    /// <summary>
+    /// S4：同步入口与请求工作流共用同一挂载/移除实现，
+    /// OnGranted 与 OnRemoved 行为在两条路径上都只触发一次。
+    /// </summary>
+    private static void SlotBehaviorsFireOnGrantAndRemove()
+    {
+        var store = new EntityStore();
+        var unit = store.CreateEntity();
+        unit.AddComponent(AbilitySlotContainer.WithSlots(2));
+
+        var direct = store.CreateEntity();
+        AbilitySpecBuilder.Create("s4-direct")
+            .OnGranted(e => e.Damage(EffectValueSpec.Constant(10f)))
+            .OnRemoved(e => e.Damage(EffectValueSpec.Constant(5f)))
+            .BuildTo(direct, 1);
+
+        AbilitySlotHelper.AttachAbilityToSlot(unit, direct, 0);
+        Check.That(store.Query<DamageEffectData>().Count == 1,
+            "OnGranted effect is created when attaching through the helper");
+
+        Check.That(AbilitySlotHelper.RemoveAbilityFromSlot(unit, 0), "helper removes the ability");
+        Check.That(store.Query<DamageEffectData>().Count == 2,
+            "OnRemoved effect is created when removing through the helper");
+
+        var requested = store.CreateEntity();
+        AbilitySpecBuilder.Create("s4-request")
+            .OnGranted(e => e.Damage(EffectValueSpec.Constant(10f)))
+            .BuildTo(requested, 1);
+
+        store.CreateEntity(new AbilityAttachRequest { unit = unit, ability = requested, slotIndex = 1 });
+        var root = new SystemRoot(store);
+        root.Add(new AbilityAttachWorkflowSystem());
+        root.Update(new UpdateTick(.05f, .05f));
+
+        Check.That(requested.GetComponent<AbilitySlotIndex>().slotIndex == 1, "request path attaches the ability");
+        Check.That(store.Query<DamageEffectData>().Count == 3,
+            "OnGranted effect is created when attaching through the request workflow");
+        Check.That(store.Query<AbilityAttachRequest>().Count == 0, "attach request is consumed");
     }
 
     // ---------------- B tick 中断异常 ----------------
