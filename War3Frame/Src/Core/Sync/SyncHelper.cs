@@ -1,3 +1,4 @@
+using System.Globalization;
 using Friflo.Engine.ECS;
 
 namespace War3Frame;
@@ -173,19 +174,29 @@ public static class SyncHelper
     }
 
     /// <summary>
+    /// 编码整数参数（区域无关，负号固定为 ASCII '-'）
+    /// </summary>
+    public static string EncodeInt(int value)
+    {
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// 编码浮点数（保留1位小数，减少字符数）
+    /// 固定使用不变区域格式，避免不同玩家语言区写出不同符号导致同步不一致。
     /// </summary>
     public static string EncodeFloat(float value)
     {
-        return ((int)(value * 10)).ToString();
+        return ((int)(value * 10)).ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
     /// 解码浮点数
+    /// 与 <see cref="EncodeFloat"/> 对称，固定按不变区域解析。
     /// </summary>
     public static float DecodeFloat(string encoded)
     {
-        return int.Parse(encoded) / 10f;
+        return int.Parse(encoded, NumberStyles.Integer, CultureInfo.InvariantCulture) / 10f;
     }
 
     #endregion

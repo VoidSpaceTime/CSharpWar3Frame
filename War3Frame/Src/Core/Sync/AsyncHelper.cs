@@ -79,8 +79,8 @@ public static class AsyncHelper
     {
         var data = SyncHelper.Encode(action,
             SyncHelper.EncodeEntity(source),
-            param1.ToString(),
-            param2.ToString());
+            SyncHelper.EncodeInt(param1),
+            SyncHelper.EncodeInt(param2));
         Send(prefix, data);
     }
 
@@ -90,7 +90,7 @@ public static class AsyncHelper
     /// </summary>
     public static void SendAction(string prefix, string action, int param)
     {
-        var data = SyncHelper.Encode(action, param.ToString());
+        var data = SyncHelper.Encode(action, SyncHelper.EncodeInt(param));
         Send(prefix, data);
     }
 }

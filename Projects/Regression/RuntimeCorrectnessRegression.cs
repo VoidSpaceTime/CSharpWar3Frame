@@ -1,3 +1,4 @@
+using System.Globalization;
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Components;
@@ -46,6 +47,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "R2-spatial-query-skips-deleted", SpatialQuerySkipsDeleted));
         tests.Add(new(Group, "R4-negative-final-clamps", NegativeFinalDoesNotThrow));
         tests.Add(new(Group, "R4-negative-regen-kills", NegativeRegenDepletionKills));
+        tests.Add(new(Group, "R5-sync-format-culture-independent", SyncFormatIsCultureIndependent));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -714,6 +716,31 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(AttributeHelper.GetCurrent(target, AttributeHelper.Health), 0, "negative regen clamps health to zero");
         Check.That(IsDead(target), "zero health from regen enters death");
         Check.That(store.Query<UnitDiedEvent>().Count == 1, "regen death broadcasts one event");
+    }
+
+    /// <summary>R5：同步数值编解码固定用不变区域，异区编码后仍能一致解码。</summary>
+    private static void SyncFormatIsCultureIndependent()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            // 瑞典语区负号是 U+2212，旧实现在该区写出的数据无法被中文区解析
+            CultureInfo.CurrentCulture = new CultureInfo("sv-SE");
+            var encodedFloat = SyncHelper.EncodeFloat(-1.5f);
+            var encodedInt = SyncHelper.EncodeInt(-15);
+            Check.That(encodedFloat == "-15", $"float payload stays ASCII: {encodedFloat}");
+            Check.That(encodedInt == "-15", $"int payload stays ASCII: {encodedInt}");
+
+            CultureInfo.CurrentCulture = new CultureInfo("zh-CN");
+            Check.Near(SyncHelper.DecodeFloat(encodedFloat), -1.5f, "float round-trips across cultures");
+            Check.That(int.Parse(encodedInt, CultureInfo.InvariantCulture) == -15, "int round-trips across cultures");
+            Check.That(SyncHelper.EncodeFloat(12.34f) == "123", "float keeps one decimal digit");
+            Check.Near(SyncHelper.DecodeFloat("123"), 12.3f, "decode matches encode scale");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
     }
 
     // ---------------- D Buff / 属性贡献 ----------------
