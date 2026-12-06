@@ -171,7 +171,9 @@ public partial class CommandManager
             var args = new List<string> { "-launchwar3", game, "-window" };
             if (map != null) args.AddRange(["-loadfile", map]);
             var before = ClientProcessIds(processName);
-            var result = await ProcessRunner.RunAsync(new ProcessRequest(launcher, args, Config.We, TimeSpan.FromSeconds(30)), cancellationToken).ConfigureAwait(false);
+            var request = new ProcessRequest(launcher, args, Config.We, TimeSpan.FromSeconds(30),
+                CleanupScope: ProcessCleanupScope.ProcessOnly);
+            var result = await ProcessRunner.RunAsync(request, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(result.Output)) Log.Debug("{Output}", result.Output);
             // YDWEConfig -launchwar3 的退出码不是启动契约：成功拉起后仍可能返回非零（KKWE 实测 42704）。
             var started = result.ExitCode == 0

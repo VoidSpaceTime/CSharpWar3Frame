@@ -3,8 +3,17 @@ using System.Text;
 
 namespace War3FrameBuild.Execution;
 
+/// <summary>异常或取消时，选择只清理启动的进程还是同时清理其进程树。</summary>
+internal enum ProcessCleanupScope
+{
+    ProcessTree,
+    ProcessOnly
+}
+
+/// <summary>指定子进程、参数及等待与清理策略。</summary>
 internal sealed record ProcessRequest(string FileName, IReadOnlyList<string> Arguments,
-    string? WorkingDirectory = null, TimeSpan? Timeout = null);
+    string? WorkingDirectory = null, TimeSpan? Timeout = null,
+    ProcessCleanupScope CleanupScope = ProcessCleanupScope.ProcessTree);
 
 internal sealed record ProcessResult(int? ExitCode, string Output, string Error, bool Canceled = false)
 {
@@ -57,10 +66,11 @@ internal sealed class ProcessRunner : IProcessRunner
             lifetime.Cancel();
             if (started)
             {
-                // 只终止本次创建的进程树，不按名称结束用户已有的编辑器或客户端。
+                // 按请求限定清理范围，不按名称结束用户已有的进程。
                 try
                 {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: request.CleanupScope == ProcessCleanupScope.ProcessTree);
                     await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 }
                 catch (Exception cleanup) when (cleanup is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)

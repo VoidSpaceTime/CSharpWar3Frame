@@ -7,6 +7,8 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["--child", "launcher-lifecycle", var mode, var root])
+            return await LauncherLifecycleRegression.RunProbe(mode, root);
         if (args.Length > 0 && args[0] == "--child") return await RunChild(args[1]);
         var selected = args.Length == 0 ? null : args[0];
         var tests = new List<RegressionCase>();
@@ -52,6 +54,7 @@ internal static class Program
         GeneratorRegression.Register(tests);
         NativeProjectionRegression.Register(tests);
         BuildRegression.Register(tests);
+        LauncherLifecycleRegression.Register(tests);
         IntegrationRegression.Register(tests);
         ItemGroundRegression.Register(tests);
         ItemCostDestroyRegression.Register(tests);
