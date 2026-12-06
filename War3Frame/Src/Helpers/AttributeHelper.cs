@@ -189,7 +189,8 @@ public static partial class AttributeHelper
         {
             if (attr.TryGetComponent<AttrValue>(out var val))
             {
-                val.current = Math.Clamp(value, 0, val.finalValue);
+                // finalValue 被压成负数时按 0 处理，避免 Math.Clamp 抛异常并让扣血/治疗请求重放。
+                val.current = Math.Clamp(value, 0f, MathF.Max(0f, val.finalValue));
                 attr.AddComponent(val);
             }
         }
@@ -204,7 +205,7 @@ public static partial class AttributeHelper
             if (attr.TryGetComponent<AttrValue>(out var val))
             {
                 val.current += delta;
-                val.current = Math.Clamp(val.current, 0, val.finalValue);
+                val.current = Math.Clamp(val.current, 0f, MathF.Max(0f, val.finalValue));
                 attr.AddComponent(val);
                 return val.current;
             }

@@ -21,7 +21,7 @@ dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll
 | `integration` | 实际 CLI 退出码（读取与宿主同配置的 CLI 产物）、New 脚手架和 test 的 win-x86 JIT publish、以 Release 地图构建的 AOT 参数还原并编译 test（不含 ILC）、ModelFormat 非交互运行 |
 | `item-ground` | 地面物品创建、拾取成功、同帧创建并拾取、超距与无空槽失败、地面直接挂载 |
 | `item-cost` | 物品受控销毁请求、伴随技能安全删除 |
-| `correctness` | 运行时缺陷回归（fix-runtime-correctness）：走位施法 token 对齐与顶替、施法替换与打断冷却、死亡单位、伤害/治疗/复活生命、Buff 实例身份与叠层、技能贡献回收、效果管线结算与 Store、曲线弹道、周期计时、查询可重入、输入队列、同批拾取 |
+| `correctness` | 运行时缺陷回归（fix-runtime-correctness 与 fix-runtime-audit-defects）：走位施法 token 对齐与顶替、施法替换与打断冷却、死亡单位、伤害/治疗/复活生命、Buff 实例身份与叠层、Buff 型 DoT 结算、空间查询跳过已删实体、最终值为负时的资源下限与死亡、技能贡献回收、效果管线结算与 Store、曲线弹道、周期计时、查询可重入、输入队列、同批拾取 |
 
 `native-projection` 还测量预热后的静止特效 1,000 次更新，要求无重复原生调用和每轮托管分配。该结果只描述此受控场景，不代表游戏内所有特效路径均无分配。另含“附着目标在首次同步前被删除”场景，要求同轮其他特效照常获得句柄且创建与登记配对。
 

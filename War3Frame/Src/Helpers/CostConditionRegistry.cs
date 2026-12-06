@@ -124,7 +124,14 @@ public static class CostConditionRegistry
             return new CostResult(false, false, cost.value);
 
         AttributeHelper.ModifyCurrent(unit, AttributeHelper.Health, -cost.value);
+        KillIfHealthDepleted(unit);
         return new CostResult(true, true, cost.value);
+    }
+
+    /// <summary>生命被消耗到 0 时进入死亡流程；已有生命周期守卫，重复调用安全。</summary>
+    private static void KillIfHealthDepleted(Entity unit)
+    {
+        if (AttributeHelper.GetCurrent(unit, AttributeHelper.Health) <= 0f) UnitHelper.KillUnit(unit);
     }
 
     // ---- Attribute（AttributeCost 组件，任意属性）----
@@ -148,6 +155,7 @@ public static class CostConditionRegistry
             return new CostResult(false, false, cost.value);
 
         AttributeHelper.ModifyCurrent(unit, cost.attrId, -cost.value);
+        if (cost.attrId == AttributeHelper.Health) KillIfHealthDepleted(unit);
         return new CostResult(true, true, cost.value);
     }
 

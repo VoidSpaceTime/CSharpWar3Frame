@@ -44,6 +44,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "C6-current-clamped-when-max-drops", CurrentClampedWhenMaxDrops));
         tests.Add(new(Group, "R1-buff-dot-deals-damage", BuffDotDealsDamage));
         tests.Add(new(Group, "R2-spatial-query-skips-deleted", SpatialQuerySkipsDeleted));
+        tests.Add(new(Group, "R4-negative-final-clamps", NegativeFinalDoesNotThrow));
+        tests.Add(new(Group, "R4-negative-regen-kills", NegativeRegenDepletionKills));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -667,8 +669,54 @@ internal static class RuntimeCorrectnessRegression
         Check.That(!rect.Contains(gone), "deleted entity excluded from rect query");
     }
 
-    // ---------------- D Buff / 属性贡献 ----------------
+    /// <summary>R4：最终值被压成负数时，扣血与治疗不再抛异常，当前值归零并进入死亡。</summary>
+    private static void NegativeFinalDoesNotThrow()
+    {
+        var store = new EntityStore();
+        var target = Caster(store);
+        var health = AttributeHelper.GetOrCreateAttr(target, AttributeHelper.Health, 100);
+        var value = health.GetComponent<AttrValue>();
+        value.finalValue = -1f;
+        health.AddComponent(value);
 
+        var remaining = AttributeHelper.ModifyCurrent(target, AttributeHelper.Health, -10f);
+        Check.Near(remaining, 0, "negative final clamps current to zero");
+        AttributeHelper.SetCurrent(target, AttributeHelper.Health, 5f);
+        Check.Near(AttributeHelper.GetCurrent(target, AttributeHelper.Health), 0, "set current stays at zero");
+
+        var attacker = Caster(store);
+        store.CreateEntity(new DamageRequest
+        {
+            source = attacker,
+            target = target,
+            damage = new DamageBase { damage = 10, damageType = DamageType.Physical, damageSrc = DamageSrc.Melee, source = attacker, target = target }
+        });
+        var root = new SystemRoot(store);
+        root.Add(new DamageResolveSystem());
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(store.Query<DamageRequest>().Count == 0, "damage request is consumed instead of replayed");
+        Check.That(IsDead(target), "health depleted by damage enters death");
+        Check.That(store.Query<UnitDiedEvent>().Count == 1, "death broadcasts exactly one event");
+    }
+
+    /// <summary>R4：负生命恢复把生命压到 0 时同样进入死亡，不留下零血存活单位。</summary>
+    private static void NegativeRegenDepletionKills()
+    {
+        var store = new EntityStore();
+        var target = Caster(store);
+        AttributeHelper.GetOrCreateAttr(target, AttributeHelper.Health, 10);
+        AttributeHelper.GetOrCreateAttr(target, AttributeHelper.HealthRegen, -20);
+
+        var root = new SystemRoot(store);
+        root.Add(new HealthSystem());
+        root.Update(new UpdateTick(1f, 1f));
+
+        Check.Near(AttributeHelper.GetCurrent(target, AttributeHelper.Health), 0, "negative regen clamps health to zero");
+        Check.That(IsDead(target), "zero health from regen enters death");
+        Check.That(store.Query<UnitDiedEvent>().Count == 1, "regen death broadcasts one event");
+    }
+
+    // ---------------- D Buff / 属性贡献 ----------------
     /// <summary>D1：永久可叠层 Buff 重复施加时叠层。</summary>
     private static void PermanentBuffStacks()
     {
@@ -976,6 +1024,10 @@ internal static class RuntimeCorrectnessRegression
         root.Add(new MoveSystem());
         return root;
     }
+
+    /// <summary>按生命周期判定死亡，避免依赖框架内部 helper。</summary>
+    private static bool IsDead(Entity unit)
+        => unit.TryGetComponent<UnitLifeState>(out var state) && state.lifePhase == UnitLifecyclePhase.Death;
 
     private static Entity Caster(EntityStore store, float x = 0, float y = 0)
         => store.CreateEntity(new Position(x, y, 0),

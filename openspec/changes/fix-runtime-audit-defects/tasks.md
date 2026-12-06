@@ -4,19 +4,19 @@
 
 - [x] 0.1 `openspec new change fix-runtime-audit-defects`
 - [x] 0.2 写 `proposal.md` / `design.md` / `tasks.md` / spec delta
-- [x] 0.3 用户批准 R1（2026-12-04「先做吧」）；R2–R5 未批准
+- [x] 0.3 用户批准 R1（2026-12-04）与 R4（2026-12-06）；R3、R5 未批准
 
 ## 1. 回归先行（先红）
 
-- [x] 1.1 `correctness` 组新增 R1、R2 用例（`R1-buff-dot-deals-damage`、`R2-spatial-query-skips-deleted`）
-- [x] 1.2 未修复代码上确认失败：R1 `expected 90, got 100`；R2 `NullReferenceException: entity is null`
+- [x] 1.1 `correctness` 组新增 R1、R2、R4 用例（`R1-buff-dot-deals-damage`、`R2-spatial-query-skips-deleted`、`R4-negative-final-clamps`、`R4-negative-regen-kills`）
+- [x] 1.2 未修复代码上确认失败：R1 `expected 90, got 100`；R2 `entity is null`；R4 `'0' cannot be greater than -1` 与 `expected 0, got -10`
 
 ## 2. 实施
 
 - [x] 2.1 R1 `BuffHelper.DealDamageTickAction`：外层 `source`/`target` 补齐
 - [x] 2.2 R2 `SpatialGrid.Query*` 跳过 `IsNull` 实体；`AttackSimulationSystem` 每轮起始清空收集列表并在删除前判空
 - [ ] 2.3 R3 `GetStat` 与效果系统处理点（按 design §3 先 grep 全量清单）
-- [ ] 2.4 R4 `AttributeHelper.SetCurrent/ModifyCurrent`
+- [x] 2.4 R4 `AttributeHelper.SetCurrent/ModifyCurrent` 上界改为 `max(0, final)`；负恢复与生命消耗到 0 时经 `UnitHelper.KillUnit` 进入死亡
 - [ ] 2.5 R5 `SyncHelper`、`AsyncHelper` 及排查出的其他转换点
 - [ ] 2.6 更新 `Projects/Regression/README.md` 的 `correctness` 组说明
 
