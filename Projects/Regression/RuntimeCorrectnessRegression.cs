@@ -62,6 +62,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-membership-events", AuraEmitsMembershipEvents));
         tests.Add(new(Group, "E2-projectile-model-visual", ProjectileModelCreatesVisual));
         tests.Add(new(Group, "B1-buff-refresh-respects-absorb", BuffRefreshRespectsControlAbsorb));
+        tests.Add(new(Group, "I1-consumable-consumed-at-cast", ConsumableItemIsConsumedAtCastCommit));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -965,6 +966,42 @@ internal static class RuntimeCorrectnessRegression
             ModifyType.Flat, 80f, 5f);
         Check.That(buff.GetComponent<ModifyValue>().value == 0f,
             "refreshing during invulnerability is absorbed again");
+    }
+
+    /// <summary>I1：消耗品在施法生效点被消耗；非消耗品不产生销毁请求。</summary>
+    private static void ConsumableItemIsConsumedAtCastCommit()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var item = store.CreateEntity(new ItemBase { isConsumable = true }, new ItemOwner(unit));
+        var ability = Ability(store, "item-consume", range: 100, castPoint: 0);
+        var root = new SystemRoot(store);
+        root.Add(new CastingSystem());
+
+        unit.AddComponent(new CastState
+        {
+            phase = CastPhase.Casting,
+            ability = ability,
+            timer = 0f,
+            itemOrigin = new ItemCastOrigin { item = item, user = unit }
+        });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(store.Query<ItemDestroyRequest>().Count == 1,
+            "consumable item is consumed at the cast point");
+
+        var kept = store.CreateEntity(new ItemBase { isConsumable = false }, new ItemOwner(unit));
+        var second = Ability(store, "item-keep", range: 100, castPoint: 0);
+        unit.RemoveComponent<CastState>();
+        unit.AddComponent(new CastState
+        {
+            phase = CastPhase.Casting,
+            ability = second,
+            timer = 0f,
+            itemOrigin = new ItemCastOrigin { item = kept, user = unit }
+        });
+        root.Update(new UpdateTick(.05f, .1f));
+        Check.That(store.Query<ItemDestroyRequest>().Count == 1,
+            "non-consumable item is not consumed");
     }
 
     // ---------------- B tick 中断异常 ----------------

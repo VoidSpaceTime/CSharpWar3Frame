@@ -498,11 +498,14 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
         StartBackswingOrFinish(unit, cast);
     }
 
-    private static bool TryCommitEffect(Entity unit, CastState cast)    {
+    private static bool TryCommitEffect(Entity unit, CastState cast)
+    {
         if (!AbilityCostHelper.CheckCost(unit, cast.ability))
             return false;
 
         AbilityCostHelper.ApplyCost(unit, cast.ability);
+        // 生效点消耗：被前摇打断时不扣物品；已进入销毁流程或非消耗品时跳过。
+        ItemHelper.ConsumeOnCast(cast.itemOrigin.item);
         TriggerBehaviorEffect(unit, cast, AbilityBehaviorTrigger.OnEffect);
         return true;
     }

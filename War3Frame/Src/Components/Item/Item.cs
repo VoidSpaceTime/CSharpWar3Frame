@@ -109,13 +109,6 @@ public struct ItemEquippedTag : ITag
 }
 
 /// <summary>
-/// 仓库物品状态。
-/// </summary>
-public struct ItemStoredTag : ITag
-{
-}
-
-/// <summary>
 /// 物品属性应用请求。
 /// </summary>
 public struct ItemAttrApplyRequest : IComponent

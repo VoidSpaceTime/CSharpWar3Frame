@@ -231,7 +231,6 @@ internal static class ItemLifecycleOperations
         }
 
         item.RemoveTag<ItemGroundTag>();
-        item.RemoveTag<ItemStoredTag>();
         item.AddTag<ItemInventoryTag>();
         item.AddTag<ItemEquippedTag>();
         item.AddComponent(new ItemAttrApplyRequest());
@@ -277,7 +276,6 @@ internal static class ItemLifecycleOperations
 
         item.RemoveTag<ItemEquippedTag>();
         item.RemoveTag<ItemInventoryTag>();
-        item.RemoveTag<ItemStoredTag>();
         item.RemoveComponent<ItemAttrRemoveRequest>();
         item.RemoveComponent<ItemAttrApplyRequest>();
         item.RemoveComponent<ItemOwner>();

@@ -133,6 +133,21 @@ public static class ItemHelper
     }
 
     /// <summary>
+    /// 施法生效点消耗消耗品：只有 `isConsumable` 且未进入销毁流程时创建销毁请求。
+    /// 被前摇打断的施法不会走到这里，因此不会误扣。
+    /// </summary>
+    internal static void ConsumeOnCast(Entity item)
+    {
+        if (item.IsNull || item.Tags.Has<ItemDestroyPendingTag>())
+            return;
+
+        if (!item.TryGetComponent<ItemBase>(out var data) || !data.isConsumable)
+            return;
+
+        RequestDestroy(item);
+    }
+
+    /// <summary>
     /// 请求通过受控流程销毁物品及其 companion ability。
     /// </summary>
     public static Entity RequestDestroy(Entity item)

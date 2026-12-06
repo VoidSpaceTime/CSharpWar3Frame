@@ -111,7 +111,6 @@ public sealed class ItemUseSystem : QuerySystem<ItemUseRequest>
     private static bool HasUsableState(Entity item)
     {
         return !item.Tags.Has<ItemGroundTag>()
-               && !item.Tags.Has<ItemStoredTag>()
                && (item.Tags.Has<ItemInventoryTag>() || item.Tags.Has<ItemEquippedTag>());
     }
 
