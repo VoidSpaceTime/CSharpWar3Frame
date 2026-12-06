@@ -77,6 +77,12 @@ public struct CastState : IComponent
 
     /// <summary>从请求复制的物品施法来源。</summary>
     public ItemCastOrigin itemOrigin;
+
+    /// <summary>
+    /// 施法开始时是否带单位目标。目标实体被删除后 <see cref="targetUnit"/> 会变成空引用，
+    /// 需要这份快照才能区分“本来就是点/无目标”和“目标已丢失”。
+    /// </summary>
+    public bool hasUnitTarget;
 }
 
 /// <summary>

@@ -82,7 +82,8 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
                 targetY = targetY,
                 timer = 0f,
                 effectCommitted = false,
-                itemOrigin = request.itemOrigin
+                itemOrigin = request.itemOrigin,
+                hasUnitTarget = !request.targetUnit.IsNull
             });
             unit.AddComponent(new MoveCommand
             {
@@ -124,7 +125,8 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
             targetY = targetY,
             timer = castTime,
             effectCommitted = false,
-            itemOrigin = request.itemOrigin
+            itemOrigin = request.itemOrigin,
+            hasUnitTarget = !request.targetUnit.IsNull
         });
 
         request.ability.AddComponent(new AbilityFlowNodeInfo
@@ -446,11 +448,20 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
         }
     }
 
+    /// <summary>
+    /// 施法开始时带单位目标，而目标已被删除或不再存活。
+    /// 目标实体被删除后 <see cref="CastState.targetUnit"/> 会变成空引用，因此先用快照判定。
+    /// </summary>
+    internal static bool IsUnitTargetLost(CastState cast)
+    {
+        return cast.hasUnitTarget && (cast.targetUnit.IsNull || !UnitHelper.IsAlive(cast.targetUnit));
+    }
+
     private static void CompleteCastPoint(Entity unit, CastState cast)
     {
-        // 目标合法性复查：单位目标技能在吟唱完成（生效点提交）前若目标已死亡，取消施法。
-        // 点目标/无目标技能（targetUnit 为空）不受影响。
-        if (!cast.targetUnit.IsNull && !UnitHelper.IsAlive(cast.targetUnit))
+        // 目标合法性复查：单位目标技能在吟唱完成（生效点提交）前若目标已死亡或被删除，取消施法。
+        // 点目标/无目标技能（施法开始时就没有单位目标）不受影响。
+        if (IsUnitTargetLost(cast))
         {
             InterruptCast(unit, cast);
             return;
@@ -487,8 +498,7 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
         StartBackswingOrFinish(unit, cast);
     }
 
-    private static bool TryCommitEffect(Entity unit, CastState cast)
-    {
+    private static bool TryCommitEffect(Entity unit, CastState cast)    {
         if (!AbilityCostHelper.CheckCost(unit, cast.ability))
             return false;
 
@@ -607,6 +617,13 @@ public class ChannelingSystem : QuerySystem<ChannelState, CastState>, ITimedSyst
             }
 
             if (UnitHelper.IsDead(unit) || unit.Tags.Has<CastInterruptedTag>())
+            {
+                InterruptChannel(unit, cast);
+                continue;
+            }
+
+            // 目标死亡或被删除：与施法点复查同语义，引导不得继续。
+            if (CastingSystem.IsUnitTargetLost(cast))
             {
                 InterruptChannel(unit, cast);
                 continue;

@@ -48,6 +48,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "R4-negative-final-clamps", NegativeFinalDoesNotThrow));
         tests.Add(new(Group, "R4-negative-regen-kills", NegativeRegenDepletionKills));
         tests.Add(new(Group, "R5-sync-format-culture-independent", SyncFormatIsCultureIndependent));
+        tests.Add(new(Group, "S1-channel-stops-when-target-lost", ChannelStopsWhenTargetLost));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -369,6 +370,56 @@ internal static class RuntimeCorrectnessRegression
         root.Update(new UpdateTick(.05f, 2.05f));
         Check.That(!unit.HasComponent<CastState>(), "detaching the ability ends its cast");
         Check.That(kept.GetComponent<AbilityBase>().state == AbilityState.Ready, "the detached ability is ready");
+    }
+
+    /// <summary>
+    /// S1：引导期间目标死亡或被删除时打断引导，按已提交语义进入冷却；
+    /// 点目标引导不受影响。
+    /// </summary>
+    private static void ChannelStopsWhenTargetLost()
+    {
+        var store = new EntityStore();
+        var root = CastRoot(store);
+
+        var dying = Caster(store);
+        var victim = Caster(store, 500);
+        var dyingAbility = Ability(store, "s1-target-dies", range: 1000, castPoint: 0, channel: 5, cooldown: 10);
+        dying.AddComponent(new CastRequest { ability = dyingAbility, targetUnit = victim });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(dying.GetComponent<CastState>().phase == CastPhase.Channeling, "fixture is channeling");
+
+        var life = victim.GetComponent<UnitLifeState>();
+        life.isAlive = false;
+        life.lifePhase = UnitLifecyclePhase.Death;
+        victim.AddComponent(life);
+        root.Update(new UpdateTick(.05f, .1f));
+
+        Check.That(!dying.HasComponent<ChannelState>(), "target death clears the channel");
+        Check.That(!dying.HasComponent<CastState>(), "target death clears the cast state");
+        Check.That(dyingAbility.GetComponent<AbilityBase>().state == AbilityState.Cooldown,
+            "an interrupted channel enters cooldown");
+
+        var deleter = Caster(store);
+        var doomed = Caster(store, 500);
+        var deletedAbility = Ability(store, "s1-target-deleted", range: 1000, castPoint: 0, channel: 5, cooldown: 10);
+        deleter.AddComponent(new CastRequest { ability = deletedAbility, targetUnit = doomed });
+        root.Update(new UpdateTick(.05f, .15f));
+        Check.That(deleter.GetComponent<CastState>().phase == CastPhase.Channeling,
+            "fixture is channeling before deleting the target");
+        doomed.DeleteEntity();
+        root.Update(new UpdateTick(.05f, .2f));
+
+        Check.That(!deleter.HasComponent<ChannelState>() && !deleter.HasComponent<CastState>(),
+            "a deleted target clears the channel");
+
+        var pointer = Caster(store);
+        var pointAbility = Ability(store, "s1-point-channel", range: 1000, castPoint: 0, channel: 5);
+        pointer.AddComponent(new CastRequest { ability = pointAbility, targetX = 1000 });
+        root.Update(new UpdateTick(.05f, .25f));
+        root.Update(new UpdateTick(.05f, .3f));
+
+        Check.That(pointer.HasComponent<CastState>() && pointer.HasComponent<ChannelState>(),
+            "a point channel is not interrupted by target checks");
     }
 
     // ---------------- B tick 中断异常 ----------------
