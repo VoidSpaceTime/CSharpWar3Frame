@@ -201,33 +201,6 @@ public static class BuffHelper
         ));
     }
 
-    /// <summary>
-    ///     添加永久 Buff（不会自动消失）
-    /// </summary>
-    public static Entity AddPermanentBuff(
-        EntityStore store,
-        Entity unit,
-        Entity source,
-        string buffId,
-        int attrTypeId,
-        ModifyType modifyType,
-        float value)
-    {
-        return ApplyBuff(store, unit, source, new BuffSpec(
-            buffId: buffId,
-            icon: null,
-            attrTypeId: attrTypeId,
-            modifyType: modifyType,
-            value: value,
-            duration: -1f,
-            maxStacks: 1,
-            onDuplicate: BuffRefreshBehavior.Independent,
-            tickInterval: 0f,
-            tickActionId: null,
-            tags: BuffTag.None
-        ));
-    }
-
     #endregion
 
     #region 移除 Buff
@@ -413,6 +386,31 @@ public static class BuffHelper
     }
 
     /// <summary>
+    /// 刷新写入前的贡献解析：控制属性在无敌/免疫期间计 0，避免刷新绕过施加时的吸收判定。
+    /// 非 Attribute 型、或无法解析所属单位时原样返回。
+    /// </summary>
+    private static float ResolveContribution(Entity buff, float value)
+    {
+        if (value == 0f)
+            return 0f;
+
+        if (!buff.TryGetComponent<Buff>(out var buffData) || buffData.kind != BuffKind.Attribute)
+            return value;
+
+        if (!buff.TryGetComponent<ModifyTarget>(out var modifyTarget) || modifyTarget.target.IsNull)
+            return value;
+
+        var attrEntity = modifyTarget.target;
+        if (!attrEntity.TryGetComponent<AttrOwner>(out var attrOwner) || attrOwner.owner.IsNull)
+            return value;
+
+        if (!attrEntity.TryGetComponent<AttrTypeId>(out var attrType))
+            return value;
+
+        return ControlHelper.ShouldAbsorbControl(attrOwner.owner, attrType.typeId) ? 0f : value;
+    }
+
+    /// <summary>
     ///     处理已存在的 Buff（统一刷新逻辑）
     ///     决策依据是新请求的 onDuplicate，而非旧 buff 上记录的 refreshBehavior。
     /// </summary>
@@ -510,12 +508,16 @@ public static class BuffHelper
                 valueChanged = true;
             }
         }
-        else if (!hasStacks && existing.TryGetComponent<ModifyValue>(out var mod) && mod.value != spec.value)
+        else if (!hasStacks && existing.TryGetComponent<ModifyValue>(out var mod))
         {
-            // 非叠层普通 buff：按新 spec 更新值（值不同才写）
-            mod.value = spec.value;
-            existing.AddComponent(mod);
-            valueChanged = true;
+            // 非叠层普通 buff：按新 spec 更新值（控制属性仍要遵守无敌/免疫吸收）。
+            var nextValue = ResolveContribution(existing, spec.value);
+            if (mod.value != nextValue)
+            {
+                mod.value = nextValue;
+                existing.AddComponent(mod);
+                valueChanged = true;
+            }
         }
         // 叠层型（hasStacks）且非叠层刷新：值由层数决定，保持不变。
 
@@ -523,7 +525,7 @@ public static class BuffHelper
         if (stack && valueChanged && existing.TryGetComponent<ModifyValue>(out var stackMod) &&
             existing.TryGetComponent<BuffStacks>(out var updatedStacks))
         {
-            stackMod.value = updatedStacks.TotalValue;
+            stackMod.value = ResolveContribution(existing, updatedStacks.TotalValue);
             existing.AddComponent(stackMod);
         }
 

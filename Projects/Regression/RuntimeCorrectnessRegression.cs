@@ -61,6 +61,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-ground-area-uses-binder", GroundAreaUsesAuraBinder));
         tests.Add(new(Group, "AURA-membership-events", AuraEmitsMembershipEvents));
         tests.Add(new(Group, "E2-projectile-model-visual", ProjectileModelCreatesVisual));
+        tests.Add(new(Group, "B1-buff-refresh-respects-absorb", BuffRefreshRespectsControlAbsorb));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -936,6 +937,34 @@ internal static class RuntimeCorrectnessRegression
         var hitVisual = hit.GetComponent<ProjectileData>().effectEntity;
         Check.That(!hitVisual.IsNull && hitVisual.HasComponent<EffectDestroyRequest>(),
             "arrival requests destruction of the auto visual");
+    }
+
+    /// <summary>B1：控制 Buff 刷新同样遵守无敌/免疫吸收，不会在无敌结束后延迟生效。</summary>
+    private static void BuffRefreshRespectsControlAbsorb()
+    {
+        var store = new EntityStore();
+        var unit = store.CreateEntity();
+        var invulnerable = AttributeHelper.GetOrCreateAttr(unit, AttributeHelper.Invulnerable, 1f);
+
+        var buff = BuffHelper.AddTimedBuff(store, unit, unit, "buff:stun", AttributeHelper.Stun,
+            ModifyType.Flat, 80f, 5f);
+        Check.That(buff.GetComponent<ModifyValue>().value == 0f,
+            "control applied during invulnerability is absorbed");
+
+        var value = invulnerable.GetComponent<AttrValue>();
+        value.finalValue = 0f;
+        invulnerable.AddComponent(value);
+        BuffHelper.AddTimedBuff(store, unit, unit, "buff:stun", AttributeHelper.Stun,
+            ModifyType.Flat, 80f, 5f);
+        Check.That(buff.GetComponent<ModifyValue>().value == 80f,
+            "refreshing outside invulnerability restores the contribution");
+
+        value.finalValue = 1f;
+        invulnerable.AddComponent(value);
+        BuffHelper.AddTimedBuff(store, unit, unit, "buff:stun", AttributeHelper.Stun,
+            ModifyType.Flat, 80f, 5f);
+        Check.That(buff.GetComponent<ModifyValue>().value == 0f,
+            "refreshing during invulnerability is absorbed again");
     }
 
     // ---------------- B tick 中断异常 ----------------
