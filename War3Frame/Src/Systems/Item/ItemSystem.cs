@@ -185,23 +185,27 @@ internal static class ItemLifecycleOperations
 {
     /// <summary>
     /// 将物品挂到目标槽位；跨 owner 时先按 companion identity 清理旧施法。
+    /// 槽位不可用等状态性失败返回 false 且不改动物品；跨 Store 属调用方错误，仍抛异常。
     /// </summary>
-    public static void Attach(Entity owner, Entity item, int slotIndex)
+    /// <returns>true 表示已挂载；false 表示槽位不可用或物品待销毁。</returns>
+    public static bool Attach(Entity owner, Entity item, int slotIndex)
     {
-        if (owner.IsNull || item.IsNull || !item.TryGetComponent<ItemBase>(out _))
-            throw new InvalidOperationException("Item attach 请求包含无效实体");
+        if (owner.IsNull || item.IsNull)
+            return false;
         if (!ReferenceEquals(owner.Store, item.Store))
             throw new InvalidOperationException("Item 与 owner 必须位于同一个 EntityStore");
+        if (!item.TryGetComponent<ItemBase>(out _))
+            return false;
         if (item.Tags.Has<ItemDestroyPendingTag>())
-            return;
+            return false;
         if (!owner.TryGetComponent<ItemSlotContainer>(out var container))
-            throw new InvalidOperationException($"实体 {owner.Id} 没有 ItemSlotContainer 组件");
+            return false;
         if (slotIndex < 0 || slotIndex >= container.maxSlots)
-            throw new InvalidOperationException($"槽位索引 {slotIndex} 超出范围 [0, {container.maxSlots})");
+            return false;
 
         var occupied = GetItemAtSlot(owner, slotIndex);
         if (occupied.HasValue && occupied.Value != item)
-            throw new InvalidOperationException($"物品槽位 {slotIndex} 已被占用");
+            return false;
 
         if (item.Tags.Has<ItemGroundTag>())
             ItemHelper.DestroyGroundVisual(item);
@@ -219,7 +223,7 @@ internal static class ItemLifecycleOperations
                     item.RemoveComponent<ItemAttrRemoveRequest>();
                 }
                 ItemCompanionAbilityHelper.TryEnsureCompanion(item, out _);
-                return;
+                return true;
             }
 
             Detach(item, false, 0f, 0f, 0f);
@@ -242,6 +246,7 @@ internal static class ItemLifecycleOperations
         container.currentCount++;
         owner.AddComponent(container);
         ItemCompanionAbilityHelper.TryEnsureCompanion(item, out _);
+        return true;
     }
 
     /// <summary>

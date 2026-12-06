@@ -1,6 +1,7 @@
 using Friflo.Engine.ECS;
 using War3Frame.Components;
 using War3Frame.Components.Item;
+using War3Frame.Src.Systems;
 
 namespace War3Frame;
 
@@ -75,10 +76,13 @@ public static class ItemHelper
 
     /// <summary>
     /// 将物品装备到单位身上。
+    /// 先校验目标槽位可用，校验失败时不改动视觉、不写状态、不产生挂载请求。
     /// </summary>
-    public static void EquipToUnit(Entity item, Entity unit, int slotIndex)
+    /// <returns>true 表示已提交挂载请求；false 表示槽位不可用。</returns>
+    public static bool EquipToUnit(Entity item, Entity unit, int slotIndex)
     {
-        if (item.IsNull || unit.IsNull) return;
+        if (!ItemLifecycleOperations.CanAttach(unit, item, slotIndex))
+            return false;
 
         if (item.Tags.Has<ItemGroundTag>())
             DestroyGroundVisual(item);
@@ -89,6 +93,7 @@ public static class ItemHelper
             item = item,
             slotIndex = slotIndex
         });
+        return true;
     }
 
     /// <summary>

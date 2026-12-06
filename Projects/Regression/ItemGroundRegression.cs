@@ -20,6 +20,9 @@ internal static class ItemGroundRegression
         tests.Add(new("item-ground", "超距失败", OutOfRange));
         tests.Add(new("item-ground", "无空槽失败", NoEmptySlot));
         tests.Add(new("item-ground", "地面直接 Attach", GroundDirectAttach));
+        tests.Add(new("item-ground", "越界槽位拒绝装备", EquipRejectsOutOfRangeSlot));
+        tests.Add(new("item-ground", "已占槽位拒绝装备", EquipRejectsOccupiedSlot));
+        tests.Add(new("item-ground", "失败挂载不中断同批", FailedAttachDoesNotStopBatch));
     }
 
     private static void Create()
@@ -138,6 +141,78 @@ internal static class ItemGroundRegression
             "direct attach clears visual reference");
         Check.That(visual.effect.HasComponent<EffectDestroyRequest>(),
             "direct attach sends visual destroy request");
+    }
+
+    /// <summary>越界槽位在改动物品前就被拒绝，视觉与挂载请求都不受影响。</summary>
+    private static void EquipRejectsOutOfRangeSlot()
+    {
+        var store = new EntityStore();
+        var owner = store.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
+        var item = GroundItem(store, 0, 0, withEffect: false);
+        item.AddComponent(new ItemCreateNativeRequest
+        {
+            item = item,
+            model = "ground.mdl",
+            x = 0,
+            y = 0,
+            z = 0
+        });
+
+        var applied = ItemHelper.EquipToUnit(item, owner, 5);
+
+        Check.That(!applied, "out-of-range slot is rejected");
+        Check.That(item.Tags.Has<ItemGroundTag>(), "rejected equip keeps ground tag");
+        Check.That(item.HasComponent<ItemCreateNativeRequest>(), "rejected equip keeps pending visual");
+        Check.That(store.Query<ItemAttachRequest>().Count == 0, "rejected equip writes no attach request");
+    }
+
+    /// <summary>已占槽位同样是先拒绝后变更，占位物品与地面物品都不被改动。</summary>
+    private static void EquipRejectsOccupiedSlot()
+    {
+        var store = new EntityStore();
+        var owner = store.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
+        var sitting = store.CreateEntity(new ItemBase(), new ItemOwner(owner), new ItemSlotIndex { index = 0 });
+        var item = GroundItem(store, 0, 0, withEffect: false);
+        item.AddComponent(new ItemCreateNativeRequest
+        {
+            item = item,
+            model = "ground.mdl",
+            x = 0,
+            y = 0,
+            z = 0
+        });
+
+        var applied = ItemHelper.EquipToUnit(item, owner, 0);
+
+        Check.That(!applied, "occupied slot is rejected");
+        Check.That(item.Tags.Has<ItemGroundTag>() && item.HasComponent<ItemCreateNativeRequest>(),
+            "occupied slot leaves item on ground");
+        Check.That(!item.HasComponent<ItemOwner>(), "rejected equip does not take ownership");
+        Check.That(sitting.GetComponent<ItemSlotIndex>().index == 0, "sitting item keeps its slot");
+        Check.That(store.Query<ItemAttachRequest>().Count == 0, "occupied slot writes no attach request");
+    }
+
+    /// <summary>一条挂载请求失败不抛出、不中断同批，后面的有效请求照常生效。</summary>
+    private static void FailedAttachDoesNotStopBatch()
+    {
+        var store = new EntityStore();
+        var blockedOwner = store.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
+        store.CreateEntity(new ItemBase(), new ItemOwner(blockedOwner), new ItemSlotIndex { index = 0 });
+        var rejected = GroundItem(store, 0, 0, withEffect: false);
+
+        var freeOwner = store.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
+        var accepted = GroundItem(store, 0, 0, withEffect: false);
+
+        store.CreateEntity(new ItemAttachRequest { owner = blockedOwner, item = rejected, slotIndex = 0 });
+        store.CreateEntity(new ItemAttachRequest { owner = freeOwner, item = accepted, slotIndex = 0 });
+
+        var root = new SystemRoot(store);
+        root.Add(new ItemAttachWorkflowSystem());
+        root.Update(new UpdateTick(.01f, .01f));
+
+        Check.That(rejected.Tags.Has<ItemGroundTag>(), "failed request keeps item on ground");
+        Check.That(accepted.Tags.Has<ItemEquippedTag>(), "later request in the same round still applies");
+        Check.That(store.Query<ItemAttachRequest>().Count == 0, "both requests are consumed");
     }
 
     private static Entity GroundItem(EntityStore store, float x, float y, bool withEffect)
