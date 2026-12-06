@@ -188,7 +188,8 @@ public static class EffectHelper
 
     /// <summary>
     /// 设置特效位置。
-    /// 当前只修改 ECS 中的 <see cref="Position"/>，由原生执行层统一同步。
+    /// 只修改 ECS 中的 <see cref="Position"/>，由原生执行层统一同步。
+    /// 注意：<see cref="EffectType.Attach"/> 特效由 <c>EffectRuntimeSystem</c> 每轮用附着目标位置覆盖，本方法对其无效。
     /// </summary>
     public static void SetPosition(Entity entity, float x, float y, float z)
     {
@@ -295,21 +296,6 @@ public static class EffectHelper
         {
             entity.AddComponent(new EffectDirty { flags = flag });
         }
-    }
-
-    /// <summary>
-    /// 挂点枚举转 War3 挂点字符串；未知值回退 origin。
-    /// </summary>
-    private static string GetAttachPointString(EffectAttachType attachType)
-    {
-        return attachType switch
-        {
-            EffectAttachType.Head => "head",
-            EffectAttachType.Origin => "origin",
-            EffectAttachType.Weapon => "weapon",
-            EffectAttachType.Chest => "chest",
-            _ => "origin"
-        };
     }
 
     #endregion
