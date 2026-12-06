@@ -44,10 +44,10 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
         _expiredRules.Clear();
         _events.Clear();
 
-        // 1. 事件收集（同时缓存 store）。
+        // 1. 事件收集（同时刷新 store，避免跨 tick 沿用已失效的缓存）。
         Query.ForEachEntity((ref TriggerEventMarker marker, Entity eventEntity) =>
         {
-            _store ??= eventEntity.Store;
+            _store = eventEntity.Store;
             _events.Add(eventEntity);
         });
 

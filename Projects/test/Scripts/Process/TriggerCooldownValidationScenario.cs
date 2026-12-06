@@ -85,7 +85,9 @@ public static class TriggerCooldownValidationScenario
             remainingHealth = 0f
         }).AddComponent(new TriggerEventMarker
         {
-            eventTypeId = EventTypeRegistry.Get<DamageEvent>()
+            eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+            source = target,
+            target = target
         });
     }
 

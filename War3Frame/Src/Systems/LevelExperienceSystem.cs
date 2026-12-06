@@ -215,7 +215,8 @@ public class ExperienceSystem : QuerySystem<ExperienceGainRequest>
             });
             leveledEvent.AddComponent(new TriggerEventMarker
             {
-                eventTypeId = EventTypeRegistry.Get<UnitLeveledEvent>()
+                eventTypeId = EventTypeRegistry.Get<UnitLeveledEvent>(),
+                target = target
             });
         }
     }

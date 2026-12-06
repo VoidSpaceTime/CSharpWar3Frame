@@ -60,7 +60,9 @@ public static class NativePlayerEventBridge
                 },
                 new TriggerEventMarker
                 {
-                    eventTypeId = EventTypeRegistry.Get<UnitAttackedEvent>()
+                    eventTypeId = EventTypeRegistry.Get<UnitAttackedEvent>(),
+                    source = attacker,
+                    target = target
                 });
         });
 

@@ -83,7 +83,8 @@ public class AbilityUpgradeWorkflowSystem : QuerySystem<AbilityUpgradeRequest>
         });
         upgradeEvent.AddComponent(new TriggerEventMarker
         {
-            eventTypeId = EventTypeRegistry.Get<AbilityUpgradedEvent>()
+            eventTypeId = EventTypeRegistry.Get<AbilityUpgradedEvent>(),
+            target = request.unit
         });
     }
 }

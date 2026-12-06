@@ -50,6 +50,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "R5-sync-format-culture-independent", SyncFormatIsCultureIndependent));
         tests.Add(new(Group, "S1-channel-stops-when-target-lost", ChannelStopsWhenTargetLost));
         tests.Add(new(Group, "S4-slot-behaviors-fire", SlotBehaviorsFireOnGrantAndRemove));
+        tests.Add(new(Group, "T1-event-marker-carries-actors", EventMarkerCarriesActors));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -461,6 +462,54 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<DamageEffectData>().Count == 3,
             "OnGranted effect is created when attaching through the request workflow");
         Check.That(store.Query<AbilityAttachRequest>().Count == 0, "attach request is consumed");
+    }
+
+    /// <summary>
+    /// T1：事件标记自带 source/target，TargetIs/SourceIs 对全部事件类型成立，
+    /// 不再依赖按事件类型分支的字段映射。
+    /// </summary>
+    private static void EventMarkerCarriesActors()
+    {
+        var store = new EntityStore();
+        var root = new SystemRoot(store);
+        root.Add(new TriggerSystem());
+
+        var victim = Caster(store);
+        var killer = Caster(store, 100);
+        var hits = 0;
+        var action = TriggerActionRegistry.Register((_, _) => hits++);
+
+        TriggerHelper.Register(store, b => b
+            .OnEvent<UnitDiedEvent>()
+            .When(TriggerConditions.TargetIs(victim))
+            .Once()
+            .Then(new TriggerAction { actionId = action }));
+
+        var died = store.CreateEntity(new UnitDiedEvent { unit = victim, source = killer });
+        died.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+            source = killer,
+            target = victim
+        });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(hits == 1, "TargetIs matches the death event target");
+
+        TriggerHelper.Register(store, b => b
+            .OnEvent<UnitDiedEvent>()
+            .When(TriggerConditions.SourceIs(killer))
+            .Once()
+            .Then(new TriggerAction { actionId = action }));
+
+        var diedAgain = store.CreateEntity(new UnitDiedEvent { unit = victim, source = killer });
+        diedAgain.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+            source = killer,
+            target = victim
+        });
+        root.Update(new UpdateTick(.05f, .1f));
+        Check.That(hits == 2, "SourceIs matches the death event killer");
     }
 
     // ---------------- B tick 中断异常 ----------------

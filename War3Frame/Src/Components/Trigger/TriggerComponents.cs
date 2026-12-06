@@ -59,7 +59,20 @@ public static class EventTypeRegistry
 /// </summary>
 public struct TriggerEventMarker : IComponent
 {
+    /// <summary>事件类型 id（与 <see cref="EventTypeRegistry"/> 对应；0 表示匹配全部事件）。</summary>
     public int eventTypeId;
+
+    /// <summary>
+    /// 行为发起者（攻击者、伤害来源、击杀者等）。没有明确发起者时为 default。
+    /// 条件 <c>SourceIs</c> 直接读取该字段，不再按事件类型分支。
+    /// </summary>
+    public Entity source;
+
+    /// <summary>
+    /// 事件的受体/主体（被攻击者、被伤害者、死者、升级者等）。
+    /// 条件 <c>TargetIs</c> 直接读取该字段，不再按事件类型分支。
+    /// </summary>
+    public Entity target;
 }
 
 /// <summary>条件组合模式（单根：整组 All 或 Any，叶子可 not）。</summary>

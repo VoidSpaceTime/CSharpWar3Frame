@@ -165,7 +165,8 @@ public class ControlStateTransitionSystem : QuerySystem<AttrTypeId, AttrOwner>
             entered = entered,
         }).AddComponent(new TriggerEventMarker
         {
-            eventTypeId = EventTypeRegistry.Get<ControlStateChangedEvent>()
+            eventTypeId = EventTypeRegistry.Get<ControlStateChangedEvent>(),
+            target = unit
         });
     }
 

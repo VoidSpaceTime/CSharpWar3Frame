@@ -71,29 +71,13 @@ public static class TriggerConditionRegistry
     /// <summary>从事件实体提取目标单位（按事件类型读取对应组件字段）。</summary>
     internal static Entity GetEventTarget(TriggerContext ctx)
     {
-        var typeId = ctx.EventEntity.GetComponent<TriggerEventMarker>().eventTypeId;
-        if (typeId == EventTypeRegistry.Get<DamageEvent>())
-            return ctx.EventEntity.GetComponent<DamageEvent>().target;
-        if (typeId == EventTypeRegistry.Get<HealEvent>())
-            return ctx.EventEntity.GetComponent<HealEvent>().target;
-        if (typeId == EventTypeRegistry.Get<BuffAppliedEvent>())
-            return ctx.EventEntity.GetComponent<BuffAppliedEvent>().target;
-        if (typeId == EventTypeRegistry.Get<ControlStateChangedEvent>())
-            return ctx.EventEntity.GetComponent<ControlStateChangedEvent>().unit;
-        return default;
+        return ctx.EventEntity.GetComponent<TriggerEventMarker>().target;
     }
 
     /// <summary>从事件实体提取来源单位（控制事件无来源，返回 default）。</summary>
     internal static Entity GetEventSource(TriggerContext ctx)
     {
-        var typeId = ctx.EventEntity.GetComponent<TriggerEventMarker>().eventTypeId;
-        if (typeId == EventTypeRegistry.Get<DamageEvent>())
-            return ctx.EventEntity.GetComponent<DamageEvent>().source;
-        if (typeId == EventTypeRegistry.Get<HealEvent>())
-            return ctx.EventEntity.GetComponent<HealEvent>().source;
-        if (typeId == EventTypeRegistry.Get<BuffAppliedEvent>())
-            return ctx.EventEntity.GetComponent<BuffAppliedEvent>().source;
-        return default;
+        return ctx.EventEntity.GetComponent<TriggerEventMarker>().source;
     }
 
     private static float GetF(float[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : 0f;

@@ -416,7 +416,9 @@ public class ProjectileLifecycleApplySystem : QuerySystem<ProjectileRuntimeState
         });
         expiredEvent.AddComponent(new TriggerEventMarker
         {
-            eventTypeId = EventTypeRegistry.Get<ProjectileExpiredEvent>()
+            eventTypeId = EventTypeRegistry.Get<ProjectileExpiredEvent>(),
+            source = source,
+            target = target
         });
     }
 }
@@ -1153,7 +1155,12 @@ public class DamageResolveSystem : QuerySystem<DamageRequest>
                 isImmune = ctx.isImmune,
                 absorbed = ctx.absorbed,
             });
-            damageEvent.AddComponent(new TriggerEventMarker { eventTypeId = EventTypeRegistry.Get<DamageEvent>() });
+            damageEvent.AddComponent(new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = request.source,
+                target = request.target
+            });
 
             // ---------- 6. PostProcess 钩子位（Event 后、死亡判定前）：吸血/反射及外部扩展 ----------
             // 语义约束见 Helpers/DamagePostProcessRegistry.cs；反射请求 skipPostProcess 在此被跳过，避免二次吸血/反射。
@@ -1207,7 +1214,12 @@ public class HealResolveSystem : QuerySystem<HealRequest>
                 finalHeal = finalHeal,
                 remainingHealth = remaining
             });
-            healEvent.AddComponent(new TriggerEventMarker { eventTypeId = EventTypeRegistry.Get<HealEvent>() });
+            healEvent.AddComponent(new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<HealEvent>(),
+                source = request.source,
+                target = request.target
+            });
 
             requestEntity.DeleteEntity();
         }
@@ -1281,7 +1293,12 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
             buff = buff,
             buffId = request.buffId
         });
-        buffAppliedEvent.AddComponent(new TriggerEventMarker { eventTypeId = EventTypeRegistry.Get<BuffAppliedEvent>() });
+        buffAppliedEvent.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<BuffAppliedEvent>(),
+            source = request.source,
+            target = request.target
+        });
     }
 }
 

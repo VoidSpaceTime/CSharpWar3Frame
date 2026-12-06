@@ -113,7 +113,12 @@ public static class UnitHelper
 
         // 死亡事实广播：仅在 Alive→Death 当次创建，事件条数 = 死亡次数；source 透传击杀者。
         var diedEvent = unit.Store.CreateEntity(new UnitDiedEvent { unit = unit, source = source });
-        diedEvent.AddComponent(new TriggerEventMarker { eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>() });
+        diedEvent.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
+            source = source,
+            target = unit
+        });
         return true;
     }
 
