@@ -14,6 +14,7 @@ internal static class LauncherLifecycleRegression
     {
         tests.Add(new("build", "tool-timeout-cleans-process-tree", ToolTimeoutCleansTree));
         tests.Add(new("build", "launcher-timeout-keeps-started-client", LauncherTimeoutKeepsClient));
+        tests.Add(new("build", "output-drain-is-bounded", OutputDrainIsBounded));
     }
 
     /// <summary>默认执行器超时后结束替身工具和它已拉起的子进程。</summary>
@@ -75,6 +76,23 @@ internal static class LauncherLifecycleRegression
         {
             await ReleaseProbes(fixture.Root);
         }
+    }
+
+    /// <summary>永不完成的读取任务必须在宽限期内返回，已完成任务正常返回。</summary>
+    private static async Task OutputDrainIsBounded()
+    {
+        using var drain = new CancellationTokenSource();
+        var pending = new TaskCompletionSource();
+        var clock = Stopwatch.StartNew();
+        var completed = await ProcessRunner.DrainBoundedAsync(pending.Task, pending.Task, drain);
+        clock.Stop();
+        Check.That(!completed && drain.IsCancellationRequested, "unfinished drain is abandoned after the grace period");
+        Check.That(clock.Elapsed < ProcessRunner.DrainGracePeriod + TimeSpan.FromSeconds(3),
+            $"bounded drain returned in {clock.ElapsedMilliseconds} ms");
+
+        using var idle = new CancellationTokenSource();
+        var delay = await ProcessRunner.DrainBoundedAsync(Task.CompletedTask, Task.CompletedTask, idle);
+        Check.That(delay && !idle.IsCancellationRequested, "completed drains return normally without cancelling");
     }
 
     /// <summary>写出替身 PID；启动器模式额外拉起客户端，替身均有自退出上限。</summary>

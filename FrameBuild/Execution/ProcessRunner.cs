@@ -34,6 +34,8 @@ internal sealed class ProcessRunner : IProcessRunner
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         lifetime.CancelAfter(request.Timeout ?? TimeSpan.FromMinutes(3));
+        // 读取使用独立令牌：进程结束后仍需能主动停止残留管道读取。
+        using var drain = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo(request.FileName)
@@ -53,10 +55,10 @@ internal sealed class ProcessRunner : IProcessRunner
             lifetime.Token.ThrowIfCancellationRequested();
             started = process.Start();
             if (!started) return new(null, "", "Process failed to start.");
-            readOutput = DrainAsync(process.StandardOutput, output, lifetime.Token);
-            readError = DrainAsync(process.StandardError, error, lifetime.Token);
+            readOutput = DrainAsync(process.StandardOutput, output, drain.Token);
+            readError = DrainAsync(process.StandardError, error, drain.Token);
             await process.WaitForExitAsync(lifetime.Token).ConfigureAwait(false);
-            await Task.WhenAll(readOutput, readError).ConfigureAwait(false);
+            await DrainBoundedAsync(readOutput, readError, drain).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
             return new(process.ExitCode, output.ToString(), error.ToString());
         }
@@ -78,8 +80,26 @@ internal sealed class ProcessRunner : IProcessRunner
                     exception = new AggregateException(exception, cleanup);
                 }
             }
-            await Task.WhenAll(readOutput, readError).ConfigureAwait(false);
+            await DrainBoundedAsync(readOutput, readError, drain).ConfigureAwait(false);
             return new(null, output.ToString(), error + Environment.NewLine + exception.Message, canceled);
+        }
+    }
+
+    /// <summary>排空宽限期：残留写端不应让启动流程无限挂起。</summary>
+    internal static readonly TimeSpan DrainGracePeriod = TimeSpan.FromSeconds(2);
+
+    /// <summary>在宽限期内等待输出排空；超时则停止读取并保留已读部分。</summary>
+    internal static async Task<bool> DrainBoundedAsync(Task output, Task error, CancellationTokenSource drain)
+    {
+        try
+        {
+            await Task.WhenAll(output, error).WaitAsync(DrainGracePeriod).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            drain.Cancel();
+            return false;
         }
     }
 
