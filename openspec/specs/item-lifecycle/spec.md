@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change consume-item-on-cast. Update Purpose after archive.
+规定物品生命周期中的状态转换与消耗语义：物品在背包/装备/地面/销毁流程之间的归属与 Tag 变化、消耗品在施法生效点消耗、以及销毁必须走受控请求链路。地面视觉与拾取细节见 `item-ground`，property/属性贡献与触发事件不在本能力范围。
 
 ## Requirements
 
