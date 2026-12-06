@@ -428,6 +428,10 @@ public static class BuffHelper
                 case BuffRefreshBehavior.RefreshAndStack:
                     RefreshCore(existing, spec, refresh: false, stack: true);
                     return existing;
+                case BuffRefreshBehavior.RefreshDuration:
+                    // 永久 buff 没有时长可刷新，只按新值更新贡献（值不同才写并打脏）。
+                    RefreshCore(existing, spec, refresh: false, stack: false);
+                    return existing;
                 case BuffRefreshBehavior.Replace:
                     break;
                 default:

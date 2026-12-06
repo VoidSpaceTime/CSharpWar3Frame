@@ -244,7 +244,7 @@ public sealed class EffectChainBuilder
 
     public EffectChainBuilder GroundArea(GroundAreaTag tags, EffectValueSpec radius = default,
         float fallbackRadius = 0f, EffectValueSpec duration = default, float fallbackDuration = 0f,
-        GroundAreaBuffData buff = default, GroundAreaPeriodicDamageData periodicDamage = default,
+        AuraPayload buff = default, GroundAreaPeriodicDamageData periodicDamage = default,
         GroundAreaReactionData reaction = default)
     {
         // ground area step 只创建 ECS 区域语义，视觉和原生副作用不在这里处理。

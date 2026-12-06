@@ -54,6 +54,11 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "T2-trigger-actions-write-intents", TriggerActionsWriteIntents));
         tests.Add(new(Group, "T5-trigger-spec-validation", TriggerSpecValidation));
         tests.Add(new(Group, "T3-trigger-chain-depth", TriggerChainDepthIsBounded));
+        tests.Add(new(Group, "AURA-binder-adds-and-refreshes", AuraBinderAddsAndRefreshes));
+        tests.Add(new(Group, "AURA-binder-removes-permanent-on-leave", AuraBinderRemovesPermanentOnLeave));
+        tests.Add(new(Group, "AURA-binder-keeps-timed-on-leave", AuraBinderKeepsTimedOnLeave));
+        tests.Add(new(Group, "AURA-binder-keeps-covered-buff", AuraBinderKeepsBuffCoveredByAnotherEmitter));
+        tests.Add(new(Group, "AURA-ground-area-uses-binder", GroundAreaUsesAuraBinder));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -657,6 +662,187 @@ internal static class RuntimeCorrectnessRegression
 
         Check.That(capFired == 0, "events beyond the cap do not fire rules");
         Check.That(capStore.Query<DamageRequest>().Count == 0, "events beyond the cap create no request");
+    }
+
+    /// <summary>
+    /// AURA：绑定器首次刷新建立成员关系并施加 Buff；再次刷新只更新数值，不新增实例。
+    /// </summary>
+    private static void AuraBinderAddsAndRefreshes()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var emitter = AuraEmitter(store, 0, 0, 100, "aura:t1", 5f);
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(emitter);
+
+        Check.That(MemberCount(emitter) == 1, "unit becomes an aura member");
+        var buff = BuffHelper.FindBuffByIdOnUnit(unit, "aura:t1");
+        Check.That(!buff.IsNull && buff.GetComponent<ModifyValue>().value == 5f, "aura buff is applied");
+
+        var payload = emitter.GetComponent<AuraPayload>();
+        payload.value = EffectValueSpec.Constant(9f);
+        emitter.AddComponent(payload);
+        AuraBinder.Update(emitter);
+
+        Check.That(MemberCount(emitter) == 1, "refresh keeps a single member link");
+        Check.That(CountBuffs(store, "aura:t1") == 1, "refresh keeps a single buff instance");
+        Check.That(buff.GetComponent<ModifyValue>().value == 9f, "refresh updates the value in place");
+    }
+
+    /// <summary>AURA：永久 Buff 在单位离开范围后立即移除。</summary>
+    private static void AuraBinderRemovesPermanentOnLeave()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var emitter = AuraEmitter(store, 0, 0, 100, "aura:perm", 5f);
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(emitter);
+        Check.That(CountBuffs(store, "aura:perm") == 1, "permanent aura buff exists while inside");
+
+        unit.AddComponent(new Position(1000, 0, 0));
+        grid.Update(new UpdateTick(.05f, .1f));
+        AuraBinder.Update(emitter);
+
+        Check.That(MemberCount(emitter) == 0, "leaving removes the member link");
+        Check.That(CountBuffs(store, "aura:perm") == 0, "leaving removes a permanent aura buff");
+    }
+
+    /// <summary>AURA：有时长的 Buff 在离开后保留，由时长系统自然到期。</summary>
+    private static void AuraBinderKeepsTimedOnLeave()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var emitter = AuraEmitter(store, 0, 0, 100, "aura:timed", 5f, duration: 5f);
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(emitter);
+        Check.That(CountBuffs(store, "aura:timed") == 1, "timed aura buff exists while inside");
+
+        unit.AddComponent(new Position(1000, 0, 0));
+        grid.Update(new UpdateTick(.05f, .1f));
+        AuraBinder.Update(emitter);
+
+        Check.That(MemberCount(emitter) == 0, "leaving removes the member link");
+        Check.That(CountBuffs(store, "aura:timed") == 1, "a timed aura buff lingers after leaving");
+    }
+
+    /// <summary>AURA：两个同 buffId 发射器重叠时，单方离开不删除仍被另一方覆盖的 Buff。</summary>
+    private static void AuraBinderKeepsBuffCoveredByAnotherEmitter()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(30, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var first = AuraEmitter(store, 0, 0, 80, "aura:overlap", 5f);
+        var second = AuraEmitter(store, 100, 0, 80, "aura:overlap", 7f);
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(first);
+        AuraBinder.Update(second);
+        Check.That(MemberCount(first) == 1 && MemberCount(second) == 1, "unit belongs to both emitters");
+
+        unit.AddComponent(new Position(100, 0, 0));
+        grid.Update(new UpdateTick(.05f, .1f));
+        AuraBinder.Update(first);
+        Check.That(CountBuffs(store, "aura:overlap") == 1, "leaving one emitter keeps the shared buff");
+
+        unit.AddComponent(new Position(1000, 0, 0));
+        grid.Update(new UpdateTick(.05f, .15f));
+        AuraBinder.Update(second);
+        Check.That(CountBuffs(store, "aura:overlap") == 0, "leaving the last emitter removes the buff");
+    }
+
+    private static Entity AuraEmitter(EntityStore store, float x, float y, float radius, string buffId,
+        float value, float duration = 0f)
+    {
+        return store.CreateEntity(
+            new Position(x, y, 0),
+            new AuraShape { radius = radius },
+            new AuraFilter(),
+            new AuraPayload
+            {
+                buffId = buffId,
+                attrTypeId = AttributeHelper.Health,
+                modifyType = ModifyType.Flat,
+                value = EffectValueSpec.Constant(value),
+                duration = EffectValueSpec.Constant(duration)
+            });
+    }
+
+    private static int MemberCount(Entity emitter)
+    {
+        var count = 0;
+        foreach (var _ in emitter.GetIncomingLinks<AuraMemberLink>()) count++;
+        return count;
+    }
+
+    private static int CountBuffs(EntityStore store, string buffId)
+    {
+        var count = 0;
+        store.Query<Buff>().ForEachEntity((ref Buff buff, Entity _) =>
+        {
+            if (buff.buffId == buffId) count++;
+        });
+        return count;
+    }
+
+    /// <summary>AURA：地面区域通过发射器模型施加 Buff，离开与区域释放都按统一语义处理。</summary>
+    private static void GroundAreaUsesAuraBinder()
+    {
+        var store = new EntityStore();
+        var root = new SystemRoot(store);
+        root.Add(new SpatialGridSystem());
+        root.Add(new GroundAreaBuffSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var area = store.CreateEntity(
+            new GroundAreaData { radius = 100 },
+            new Position(0, 0, 0),
+            new AuraShape { radius = 100 },
+            new AuraFilter(),
+            new AuraPayload
+            {
+                buffId = "ground:t",
+                attrTypeId = AttributeHelper.Health,
+                modifyType = ModifyType.Flat,
+                value = EffectValueSpec.Constant(2f),
+                duration = EffectValueSpec.Constant(0f)
+            },
+            new AuraPolicy { updateInterval = .05f });
+
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(MemberCount(area) == 1, "ground area drives the aura binder");
+        Check.That(CountBuffs(store, "ground:t") == 1, "ground area applies its buff");
+
+        unit.AddComponent(new Position(1000, 0, 0));
+        root.Update(new UpdateTick(.05f, .1f));
+        Check.That(MemberCount(area) == 0 && CountBuffs(store, "ground:t") == 0,
+            "leaving the area removes the permanent buff");
+
+        unit.AddComponent(new Position(10, 0, 0));
+        root.Update(new UpdateTick(.05f, .15f));
+        Check.That(MemberCount(area) == 1, "re-entering the area reattaches the member");
+
+        AuraBinder.Release(area);
+        Check.That(MemberCount(area) == 0 && CountBuffs(store, "ground:t") == 0,
+            "releasing the area detaches members and removes the permanent buff");
     }
 
     // ---------------- B tick 中断异常 ----------------

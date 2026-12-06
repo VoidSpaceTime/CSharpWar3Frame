@@ -397,9 +397,8 @@ public class NapalmOilTemplate : IAbilityTemplate
                 GroundAreaTag.Oil,
                 AbilityValue.AbilityStat(AbilityHelper.Radius),
                 duration: AbilityValue.Constant(10f),
-                buff: new GroundAreaBuffData
+                buff: new AuraPayload
                 {
-                    enabled = true,
                     buffId = "napalm_oil_slow",
                     attrTypeId = AttributeHelper.MoveSpeed,
                     modifyType = ModifyType.Flat,

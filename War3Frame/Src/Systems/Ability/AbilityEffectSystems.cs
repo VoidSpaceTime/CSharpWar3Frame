@@ -827,8 +827,18 @@ new GroundAreaData { tags = create.tags, radius = radius, radiusValue = create.r
 
         if (effectEntity.TryGetComponent<ItemEffectOrigin>(out var itemOrigin))
             area.AddComponent(itemOrigin);
-        if (create.buff.enabled)
-            area.AddComponent(create.buff);
+        if (!string.IsNullOrEmpty(create.buff.buffId))
+        {
+            // 发射器：地面区域以自身 Position 为锚，按 Aura 领域统一施加/刷新 Buff。
+            var auraBuff = create.buff;
+            auraBuff.caster = source.caster;
+            auraBuff.ability = source.ability;
+
+            area.AddComponent(new AuraShape { radius = radius });
+            area.AddComponent(new AuraFilter { filter = TargetFilter.EnemyAlive });
+            area.AddComponent(auraBuff);
+            area.AddComponent(new AuraPolicy { updateInterval = 0.05f, timeSinceUpdate = 0.05f });
+        }
         if (create.periodicDamage.enabled)
             area.AddComponent(create.periodicDamage);
         if (create.reaction.enabled)
@@ -1328,7 +1338,7 @@ public class GroundAreaLifetimeSystem : QuerySystem<GroundAreaData>
 
         foreach (var areaEntity in expired)
         {
-            GroundAreaQueryHelper.DeleteAreaBuffs(areaEntity);
+            AuraBinder.Release(areaEntity);
             areaEntity.DeleteEntity();
         }
     }
@@ -1336,69 +1346,39 @@ public class GroundAreaLifetimeSystem : QuerySystem<GroundAreaData>
 
 /// <summary>
 /// 地面区域 Buff 系统。
-/// 根据区域范围应用永久 Buff，单位离开或区域消失时移除区域拥有的 Buff。
+/// 地面区域作为 Aura 发射器（自身 Position 为锚）驱动 <see cref="AuraBinder"/>：
+/// 进入时施加、区域内按刷新节奏重算数值、离开按 duration 语义处理。
 /// </summary>
 [SystemRegister(SystemKind.Interval, 128)]
-public class GroundAreaBuffSystem : QuerySystem<GroundAreaData, GroundAreaSource, GroundAreaBuffData, Position>
+public class GroundAreaBuffSystem : QuerySystem<AuraPayload, AuraPolicy>
 {
+    private readonly List<Entity> _due = new();
+
     protected override void OnUpdate()
     {
-        // 区域 Buff 会创建/删除 buff 实体并增删组件（结构变更）：先收集，循环外处理。
-        var pending = new List<Entity>();
-        Query.ForEachEntity((ref GroundAreaData area, ref GroundAreaSource source,
-            ref GroundAreaBuffData buffData, ref Position position, Entity areaEntity) =>
+        _due.Clear();
+        Query.ForEachEntity((ref AuraPayload payload, ref AuraPolicy policy, Entity emitter) =>
         {
-            if (!buffData.enabled)
+            // 只驱动地面区域发射器；单位光环由 AuraSystem 驱动。
+            if (string.IsNullOrEmpty(payload.buffId) || !emitter.HasComponent<GroundAreaData>())
                 return;
 
-            pending.Add(areaEntity);
+            if (policy.updateInterval > 0f)
+            {
+                policy.timeSinceUpdate += Tick.deltaTime;
+                if (policy.timeSinceUpdate < policy.updateInterval)
+                    return;
+                policy.timeSinceUpdate = 0f;
+            }
+
+            _due.Add(emitter);
         });
 
-        foreach (var areaEntity in pending)
+        foreach (var emitter in _due)
         {
-            if (!areaEntity.IsNull)
-                ProcessAreaBuff(areaEntity);
+            if (!emitter.IsNull)
+                AuraBinder.Update(emitter);
         }
-    }
-
-    private static void ProcessAreaBuff(Entity areaEntity)
-    {
-        if (!areaEntity.TryGetComponent<GroundAreaData>(out var area)
-            || !areaEntity.TryGetComponent<GroundAreaSource>(out var source)
-            || !areaEntity.TryGetComponent<GroundAreaBuffData>(out var buffData)
-            || !areaEntity.TryGetComponent<Position>(out var position)
-            || !buffData.enabled)
-            return;
-
-        var affected = GroundAreaQueryHelper.GetLinkedUnits(areaEntity);
-        var inRange = new HashSet<int>();
-        var targets = GroupHelper.FindInCircle(source.caster, position.x, position.y, area.radius, TargetFilter.EnemyAlive);
-        foreach (var target in targets)
-        {
-            inRange.Add(target.Id);
-            if (affected.Contains(target.Id))
-                continue;
-
-            var value = EffectFormulaRegistry.Resolve(
-                source.caster,
-                source.ability,
-                target,
-                areaEntity,
-                buffData.value,
-                buffData.fallbackValue);
-            var buff = BuffHelper.AddPermanentBuff(
-                areaEntity.Store,
-                target,
-                areaEntity,
-                buffData.buffId,
-                buffData.attrTypeId,
-                buffData.modifyType,
-                value);
-            if (!buff.IsNull)
-                buff.AddComponent(new GroundAreaBuffLink(areaEntity));
-        }
-
-        GroundAreaQueryHelper.DeleteAreaBuffsNotIn(areaEntity, inRange);
     }
 }
 
@@ -1520,7 +1500,7 @@ public class GroundAreaReactionSystem : QuerySystem<GroundAreaReactionRequest>
         var hasItemOrigin = areaEntity.TryGetComponent<ItemEffectOrigin>(out var itemOrigin);
         var store = areaEntity.Store;
 
-        GroundAreaQueryHelper.DeleteAreaBuffs(areaEntity);
+        AuraBinder.Release(areaEntity);
         areaEntity.DeleteEntity();
 
         var burning = store.CreateEntity(
@@ -1631,67 +1611,6 @@ internal static class GroundAreaQueryHelper
                 incomingTag = incomingTag
             });
         });
-    }
-
-    public static HashSet<int> GetLinkedUnits(Entity areaEntity)
-    {
-        var units = new HashSet<int>();
-        foreach (var link in areaEntity.GetIncomingLinks<GroundAreaBuffLink>())
-        {
-            var buff = link.Entity;
-            if (!buff.TryGetComponent<ModifyTarget>(out var target) || target.target.IsNull)
-                continue;
-
-            if (!target.target.TryGetComponent<AttrOwner>(out var owner) || owner.owner.IsNull)
-                continue;
-
-            units.Add(owner.owner.Id);
-        }
-
-        return units;
-    }
-
-    public static void DeleteAreaBuffsNotIn(Entity areaEntity, HashSet<int> activeUnitIds)
-    {
-        foreach (var buff in CollectAreaBuffs(areaEntity))
-        {
-            if (!TryGetBuffOwner(buff, out var owner) || !activeUnitIds.Contains(owner.Id))
-                DeleteBuff(buff);
-        }
-    }
-
-    public static void DeleteAreaBuffs(Entity areaEntity)
-    {
-        foreach (var buff in CollectAreaBuffs(areaEntity))
-            DeleteBuff(buff);
-    }
-
-    private static List<Entity> CollectAreaBuffs(Entity areaEntity)
-    {
-        var buffs = new List<Entity>();
-        foreach (var link in areaEntity.GetIncomingLinks<GroundAreaBuffLink>())
-            buffs.Add(link.Entity);
-        return buffs;
-    }
-
-    private static bool TryGetBuffOwner(Entity buff, out Entity owner)
-    {
-        owner = default;
-        if (!buff.TryGetComponent<ModifyTarget>(out var target) || target.target.IsNull)
-            return false;
-
-        if (!target.target.TryGetComponent<AttrOwner>(out var attrOwner))
-            return false;
-
-        owner = attrOwner.owner;
-        return !owner.IsNull;
-    }
-
-    private static void DeleteBuff(Entity buff)
-    {
-        if (buff.TryGetComponent<ModifyTarget>(out var target) && !target.target.IsNull)
-            target.target.AddTag<AttrDirty>();
-        buff.DeleteEntity();
     }
 
     private static bool LineIntersectsCircle(float startX, float startY, float endX, float endY,

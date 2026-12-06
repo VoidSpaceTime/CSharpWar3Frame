@@ -207,20 +207,9 @@ public struct GroundAreaCreateData : IComponent
     public float radius;
     public EffectValueSpec durationValue;
     public float duration;
-    public GroundAreaBuffData buff;
+    public AuraPayload buff;
     public GroundAreaPeriodicDamageData periodicDamage;
     public GroundAreaReactionData reaction;
-}
-
-/// <summary>地面区域 Buff 配置，由区域系统按范围应用和移除。</summary>
-public struct GroundAreaBuffData : IComponent
-{
-    public bool enabled;
-    public string buffId;
-    public int attrTypeId;
-    public ModifyType modifyType;
-    public EffectValueSpec value;
-    public float fallbackValue;
 }
 
 /// <summary>地面区域周期伤害配置；系统只发 DamageRequest，不直接扣血。</summary>
@@ -273,19 +262,6 @@ public struct EffectVisualData : IComponent
     public float z;
     public List<EffectVisualStepSpec>? steps;
     public int nextIndex;
-}
-
-/// <summary>标记某个 Buff 由指定地面区域产生，便于离开范围或区域消失时清理。</summary>
-public struct GroundAreaBuffLink : ILinkComponent
-{
-    public Entity area;
-
-    public GroundAreaBuffLink(Entity area)
-    {
-        this.area = area;
-    }
-
-    public Entity GetIndexedValue() => area;
 }
 
 /// <summary>

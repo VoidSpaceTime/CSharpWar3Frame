@@ -205,20 +205,4 @@ public struct AuraEffect : IComponent
     public float value;
 }
 
-/// <summary>
-///     光环 Buff 关系 - 标记某个 Buff 是由哪个光环产生的
-/// </summary>
-public struct AuraBuffLink : ILinkComponent
-{
-    public Entity GetIndexedValue() => auraSource;
-
-    /// <summary>产生此 Buff 的光环 Entity</summary>
-    public Entity auraSource;
-
-    public AuraBuffLink(Entity source)
-    {
-        auraSource = source;
-    }
-}
-
 #endregion

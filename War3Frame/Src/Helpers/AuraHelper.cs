@@ -1,5 +1,6 @@
 using Friflo.Engine.ECS;
 using War3Frame.Components;
+using War3Frame.Helpers;
 using War3Frame.Src.Systems;
 
 namespace War3Frame;
@@ -60,6 +61,33 @@ public static class AuraHelper
 
         aura.AddTag<Aura>();
 
+        // Aura 领域发射器：跟随 owner，按阵营开关筛选，永久 Buff（离开即移除）。
+        // Buff 实例按光环实体区分，使同 auraId 的多个来源各自贡献。
+        aura.AddComponent(new AuraAnchor { owner = owner, followOwner = true });
+        aura.AddComponent(new AuraShape { radius = radius });
+        aura.AddComponent(new AuraFilter
+        {
+            useRelationFlags = true,
+            affectSelf = affectSelf,
+            affectAllies = affectAllies,
+            affectEnemies = affectEnemies
+        });
+        aura.AddComponent(new AuraPayload
+        {
+            buffId = $"aura:{auraId}:{aura.Id}",
+            attrTypeId = attrType,
+            modifyType = modifyType,
+            value = EffectValueSpec.Constant(value),
+            fallbackValue = value,
+            fallbackDuration = -1f,
+            caster = owner
+        });
+        aura.AddComponent(new AuraPolicy
+        {
+            updateInterval = updateInterval,
+            timeSinceUpdate = updateInterval
+        });
+
         return aura;
     }
 
@@ -77,8 +105,8 @@ public static class AuraHelper
                 entity.TryGetComponent<AuraConfig>(out var config) &&
                 config.auraId == auraId)
             {
-                // 先移除所有光环产生的 Buff
-                RemoveAuraBuffs(entity);
+                // 先释放发射器成员与 Buff，再删除光环本身
+                AuraBinder.Release(entity);
                 // 再删除光环本身
                 entity.DeleteEntity();
                 break;
@@ -104,42 +132,8 @@ public static class AuraHelper
 
         foreach (var aura in toDelete)
         {
-            RemoveAuraBuffs(aura);
+            AuraBinder.Release(aura);
             aura.DeleteEntity();
-        }
-    }
-
-    /// <summary>
-    ///     移除光环产生的所有 Buff
-    /// </summary>
-    internal static void RemoveAuraBuffs(Entity aura)
-    {
-        var buffs = aura.GetIncomingLinks<AuraBuffLink>();
-        var toDelete = new List<Entity>();
-        var attrsToRefresh = new HashSet<Entity>();
-
-        foreach (var link in buffs)
-        {
-            var buff = link.Entity;
-            if (buff.TryGetComponent<ModifyTarget>(out var target))
-            {
-                if (!target.target.IsNull)
-                    attrsToRefresh.Add(target.target);
-            }
-            toDelete.Add(buff);
-        }
-
-        foreach (var buff in toDelete)
-        {
-            buff.DeleteEntity();
-        }
-
-        foreach (var attr in attrsToRefresh)
-        {
-            if (!attr.IsNull)
-            {
-                attr.AddTag<AttrDirty>();
-            }
         }
     }
 

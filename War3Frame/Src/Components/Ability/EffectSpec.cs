@@ -295,7 +295,7 @@ public struct GroundAreaCreateEffectStepSpec
     /// <summary>区域持续时间。</summary>
     public EffectValueSpec duration;
     public float fallbackDuration;
-    public GroundAreaBuffData buff;
+    public AuraPayload buff;
     public GroundAreaPeriodicDamageData periodicDamage;
     public GroundAreaReactionData reaction;
 }
