@@ -34,6 +34,8 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
         _expireRequests.Clear();
         // EffectHelper.SetPosition 会 AddComponent（结构变更），不能在 Query 迭代内执行：先收集，循环外写回。
         var positionUpdates = new List<(Entity effectEntity, float x, float y, float z)>();
+        // 配了 model 但没手动传 effectEntity 时，按起点自动创建弹道视觉（结构变更同样留到循环外）。
+        var visualCreates = new List<(Entity projectile, string model, float x, float y, float z)>();
 
         Query.ForEachEntity((ref ProjectileData projectile, ref EffectSource source,
             ref EffectTargetInfo target, ref Position position,
@@ -75,6 +77,10 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
             {
                 positionUpdates.Add((projectile.effectEntity, position.x, position.y, position.z));
             }
+            else if (startedThisFrame && !string.IsNullOrEmpty(projectile.model))
+            {
+                visualCreates.Add((effectEntity, projectile.model, beforeX, beforeY, position.z));
+            }
 
             if (arrived)
             {
@@ -86,6 +92,40 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
                 _expireRequests.Add(effectEntity);
             }
         });
+
+        foreach (var (owner, model, x, y, z) in visualCreates)
+        {
+            if (owner.IsNull || !owner.TryGetComponent<ProjectileData>(out var projectile)
+                || !projectile.effectEntity.IsNull)
+                continue;
+
+            var visual = owner.Store.CreateEntity(
+                new EffectBase
+                {
+                    model = model,
+                    sizeScale = 1f,
+                    speed = 1f,
+                    visible = true,
+                    alpha = 255,
+                    red = 255,
+                    green = 255,
+                    blue = 255,
+                    effectType = EffectType.Position
+                },
+                new Position { x = x, y = y, z = z });
+
+            // 可选缩放：发射器上的 ProjectileModel.scale 优先，未配置时保持 1。
+            if (owner.TryGetComponent<ProjectileModel>(out var modelData)
+                && float.IsFinite(modelData.scale) && modelData.scale > 0f)
+            {
+                var effectBase = visual.GetComponent<EffectBase>();
+                effectBase.sizeScale = modelData.scale;
+                visual.AddComponent(effectBase);
+            }
+
+            projectile.effectEntity = visual;
+            owner.AddComponent(projectile);
+        }
 
         foreach (var (effectEntity, x, y, z) in positionUpdates)
         {

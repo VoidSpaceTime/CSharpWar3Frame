@@ -19,5 +19,3 @@ public struct ProjectileModel : IComponent
     public float animateScale;
     public float scale;
 }
-
-public struct ProjectilePositionDirty : ITag;

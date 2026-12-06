@@ -60,6 +60,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-binder-keeps-covered-buff", AuraBinderKeepsBuffCoveredByAnotherEmitter));
         tests.Add(new(Group, "AURA-ground-area-uses-binder", GroundAreaUsesAuraBinder));
         tests.Add(new(Group, "AURA-membership-events", AuraEmitsMembershipEvents));
+        tests.Add(new(Group, "E2-projectile-model-visual", ProjectileModelCreatesVisual));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -882,6 +883,59 @@ internal static class RuntimeCorrectnessRegression
         AuraBinder.Update(emitter);
         AuraBinder.Release(emitter);
         Check.That(store.Query<AuraExitedEvent>().Count == 2, "releasing the emitter broadcasts an exit event");
+    }
+
+    /// <summary>E2：配置 model 的弹道自动创建视觉实体并跟随位置，到达后请求销毁。</summary>
+    private static void ProjectileModelCreatesVisual()
+    {
+        var store = new EntityStore();
+        var shot = store.CreateEntity(
+            new ProjectileData
+            {
+                model = "bolt.mdl",
+                trajectoryType = ProjectileTrajectoryType.Tracking,
+                speed = 100f,
+                arrivalThreshold = 5f
+            },
+            new EffectSource(),
+            new EffectTargetInfo { targetX = 200f, targetY = 0f },
+            new Position(0, 0, 0),
+            new ProjectileRuntimeState());
+        shot.AddTag<EffectPendingTag>();
+
+        var root = new SystemRoot(store);
+        root.Add(new ProjectileSystem());
+        root.Add(new ProjectileLifecycleApplySystem());
+
+        root.Update(new UpdateTick(.05f, .05f));
+        var data = shot.GetComponent<ProjectileData>();
+        Check.That(!data.effectEntity.IsNull, "model config creates a projectile visual");
+        Check.That(data.effectEntity.GetComponent<EffectBase>().model == "bolt.mdl",
+            "visual uses the configured model");
+
+        var startX = data.effectEntity.GetComponent<Position>().x;
+        root.Update(new UpdateTick(.05f, .1f));
+        Check.That(data.effectEntity.GetComponent<Position>().x > startX,
+            "visual follows the projectile position");
+
+        var hit = store.CreateEntity(
+            new ProjectileData
+            {
+                model = "hit.mdl",
+                trajectoryType = ProjectileTrajectoryType.Tracking,
+                speed = 100f,
+                arrivalThreshold = 1000f
+            },
+            new EffectSource(),
+            new EffectTargetInfo { targetX = 0f, targetY = 0f },
+            new Position(0, 0, 0),
+            new ProjectileRuntimeState());
+        hit.AddTag<EffectPendingTag>();
+
+        root.Update(new UpdateTick(.05f, .2f));
+        var hitVisual = hit.GetComponent<ProjectileData>().effectEntity;
+        Check.That(!hitVisual.IsNull && hitVisual.HasComponent<EffectDestroyRequest>(),
+            "arrival requests destruction of the auto visual");
     }
 
     // ---------------- B tick 中断异常 ----------------
