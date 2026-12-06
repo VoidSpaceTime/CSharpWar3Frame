@@ -11,8 +11,8 @@ namespace War3Frame.Systems.Native;
 [SystemRegister(SystemKind.Immediate)]
 public class UnitRebornNativeSystem : QuerySystem<UnitRebornNativeRequest>
 {
-    // 与 UnitNativeSystem 的 0..10000 归一化约定一致：满生命 = 10000。
-    private const float NativeFullLifeState = 10000f;
+    // 与 UnitNativeSystem 的 0..10000 归一化约定一致：满生命 = FullScale。
+    private const float NativeFullLifeState = UnitNativeState.FullScale;
 
     protected override void OnUpdate()
     {

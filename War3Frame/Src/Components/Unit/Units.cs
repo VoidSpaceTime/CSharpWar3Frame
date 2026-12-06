@@ -79,6 +79,9 @@ public struct UnitNative : IComponent
     public JPlayer player;
 }
 
+/// <summary>原生生命/法力上限已统一为 10000；原生同步系统首次见到该单位时打标，只处理一次。</summary>
+public struct UnitNativeScaleTag : ITag;
+
 /// <summary>
 /// 原生同步快照，仅用于连续字段 compare-sync。
 /// </summary>

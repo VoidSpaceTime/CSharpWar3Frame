@@ -29,6 +29,8 @@ public class UnitCreateNativeSystem : QuerySystem<UnitCreateNativeRequest>
 
             var junit = JassApi.CreateUnit(request.player, request.unitTypeId, request.x, request.y, request.facing);
             HandleHelper.HandleAdd(junit);
+            // 属性投影按 0..10000 归一化写入，必须先把原生上限拉到同一刻度，否则首帧会被截断。
+            UnitNativeState.InitializeFull(junit);
             NativeEntityIndex.Register(entity, junit);
 
             toAddNative.Add((entity, new UnitNative

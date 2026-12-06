@@ -1,6 +1,7 @@
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Systems;
+using War3Frame.Systems.Native;
 
 namespace War3Frame.Src.Systems;
 
@@ -74,9 +75,17 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
         // Position / 快照写回是 AddComponent（结构变更），不能在 Query 迭代内执行：先收集，循环外写回。
         var posUpdates = new List<(Entity entity, Position pos)>();
         var snapUpdates = new List<(Entity entity, UnitNativeSyncSnapshot snapshot)>();
+        var scaleTags = new List<Entity>();
 
         Query.ForEachEntity((ref UnitNative native, Entity entity) =>
         {
+            // 属性投影按 0..10000 归一化；首次见到该单位时统一原生上限，避免被单位自带上限截断。
+            if (!entity.Tags.Has<UnitNativeScaleTag>())
+            {
+                UnitNativeState.NormalizeMax(native.unit);
+                scaleTags.Add(entity);
+            }
+
             var hasSnapshot = entity.TryGetComponent<UnitNativeSyncSnapshot>(out var snapshot);
 
             foreach (var spec in SyncSpecs)
@@ -132,6 +141,12 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
         {
             if (!entity.IsNull)
                 entity.AddComponent(snapshot);
+        }
+
+        foreach (var entity in scaleTags)
+        {
+            if (!entity.IsNull)
+                entity.AddTag<UnitNativeScaleTag>();
         }
     }
 
