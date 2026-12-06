@@ -39,7 +39,7 @@ multi N SHALL 表示额外启动 N 个客户端，N 为正，既有进程不改�
 - **THEN** 输出 project.dll、Bootstrap.BridgeMain 与项目模板注册器，不复制模板构建缓存
 
 ### Requirement: 内容同步与标记事务
-非缓存同步 SHALL 反映文件新增、修改、删除，不以目录时间代表内容；WE 标记仅在解包及回同步全部成功后删除。
+非缓存同步 SHALL 反映文件新增、修改、删除，不以目录时间代表内容；WE 标记仅在当前分支要求的同步全部成功后删除。需要解包并回写项目时，解包与回写均须成功。
 
 #### Scenario: 文件内容改变
 - **WHEN** table 中现有文件改变但目录时间不变
@@ -132,8 +132,16 @@ Template 与仓库内项目的 callback SHALL 使用同一组可识别声明；`
 `.we` 标记 SHALL 记录打包地图与项目 `w3x/` 的内容摘要；回同步 MUST 以摘要判断是否真的变化，MUST NOT 仅凭标记存在就覆盖项目文件。
 
 #### Scenario: 地图未变化
-- **WHEN** WE 打开后地图未重新打包，标记仍存在
-- **THEN** 只消费标记，不解包、不回写项目
+- **WHEN** WE 打开后地图摘要未变，标记仍存在，且未启用缓存
+- **THEN** 不解包、不回写项目；先把当前项目文件刷新到暂存目录，成功后删除标记，首次构建即使用最新输入
+
+#### Scenario: 地图未变化且启用缓存
+- **WHEN** WE 打开后地图摘要未变，标记仍存在，且显式启用缓存
+- **THEN** 消费标记，不解包、不回写项目，也不刷新缓存
+
+#### Scenario: 非缓存刷新失败
+- **WHEN** 地图摘要未变，但项目到暂存目录的刷新失败
+- **THEN** 保留标记并停止后续发布和打包
 
 #### Scenario: 双方都变化
 - **WHEN** 地图与项目 `w3x/` 自 WE 打开后都发生变化
@@ -153,3 +161,29 @@ Template 与仓库内项目的 callback SHALL 使用同一组可识别声明；`
 #### Scenario: 分发产物校验
 - **WHEN** 构建回归检查 `FrameBuild/Template/BridgeToJIT.dll`
 - **THEN** 不包含调试版 CRT 名称且包含 `VCRUNTIME140.dll`
+
+### Requirement: 平台切换保留关键编译属性
+在 Debug 和 Release 配置下，`FastMDX` 的 `AllowUnsafeBlocks` 与 `War3Frame` 的 `IsAotCompatible` SHALL 在 `AnyCPU`、`x86`、`x64` 三种平台上保持启用。
+
+#### Scenario: 显式平台构建
+- **WHEN** 以 `Platform=x86` 或 `Platform=x64` 构建相关项目
+- **THEN** `FastMDX` 不因缺少 `AllowUnsafeBlocks` 报 `CS0227`，`War3Frame` 的属性求值显示 `IsAotCompatible` 和 `EnableAotAnalyzer` 均为 `true`
+
+#### Scenario: 默认平台构建
+- **WHEN** 以 `Platform=AnyCPU` 构建相关项目
+- **THEN** 两个项目保留原有的编译属性、目标架构和输出目录
+
+### Requirement: 发布参数保留路径中的字面字符
+构建链 SHALL 在传给 `dotnet publish` 的资源目标导入路径与发布输出路径中保留字面百分号、分号和逗号，MUST NOT 将这些字符作为属性分隔符或再次转义已生成的值。文件读写、产物查找及地图打包 SHALL 使用原始物理路径。
+
+#### Scenario: 构建目录名含分号或逗号
+- **WHEN** 发布输入可由 SDK 正常构建，但生成的目标文件或输出目录所在路径含分号或逗号
+- **THEN** MSBuild 导入指定的 `assets.targets`，并将载荷写入指定的字面输出目录
+
+#### Scenario: 目标路径含字面百分号
+- **WHEN** 生成的目标文件路径包含字面 `%3B`，且项目其余路径受 SDK 支持
+- **THEN** 导入字面 `%3B` 所在路径下的目标文件，而非替换为分号后的路径
+
+#### Scenario: 导入目标内的生成源码路径
+- **WHEN** `assets.targets` 通过 `Compile Include` 加入生成源码，且生成目录名含分号或字面 `%3B`
+- **THEN** 编译器收到该源码的完整字面路径，生成载荷采用转换后的资源清单

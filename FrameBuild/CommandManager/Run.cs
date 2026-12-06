@@ -105,8 +105,12 @@ public partial class CommandManager
     {
         var mapDir = Path.Combine(WorkingBuildPath, "map");
         var isNative = BuildMode == BuildModeEnum.Release;
-        var arguments = new List<string> { "publish", Path.Combine(PwdProject, ProjectName + ".csproj"), "-c", "Release", "-r", "win-x86", "-o", mapDir };
-        arguments.Add("-p:CustomBeforeDirectoryBuildTargets=" + GeneratedAssetsTargetsPath);
+        var arguments = new List<string>
+        {
+            "publish", Path.Combine(PwdProject, ProjectName + ".csproj"), "-c", "Release", "-r", "win-x86",
+            "-o", EscapePublishPath(mapDir)
+        };
+        arguments.Add("-p:CustomBeforeDirectoryBuildTargets=" + EscapePublishPath(GeneratedAssetsTargetsPath));
         if (isNative) arguments.AddRange(["--self-contained", "true", "-p:PublishAot=true", "-p:DebugType=None", "-p:DebugSymbols=false"]);
         else arguments.AddRange(["--self-contained", "false", "-p:PublishAot=false"]);
         // 删除旧 payload，防止工具成功退出但未输出时把旧 DLL 判成新产物。
@@ -132,6 +136,10 @@ public partial class CommandManager
         }
         return true;
     }
+
+    /// <summary>转义进入 MSBuild 属性的发布路径，保留字面百分号与属性分隔符。</summary>
+    private static string EscapePublishPath(string path) =>
+        path.Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
 
     /// <summary>无 YDWEConfig.exe 时直接拉起 war3.exe；此模式不接管退出、不读取输出。</summary>
     internal bool UsesDirectClientLaunch => !File.Exists(Path.Combine(Config.We, "bin", "YDWEConfig.exe"));

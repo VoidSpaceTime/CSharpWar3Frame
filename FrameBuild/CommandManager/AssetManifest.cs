@@ -37,8 +37,8 @@ public partial class CommandManager
         {
             WriteGeneratedFile(output.Generated, output.Content);
             items.Add(new XElement("Compile", new XAttribute("Remove", EscapeMsbuild(output.Source))));
-            items.Add(new XElement("Compile", new XAttribute("Include", "$(MSBuildThisFileDirectory)" +
-                EscapeMsbuild(Path.GetRelativePath(Path.GetDirectoryName(GeneratedAssetsTargetsPath)!, output.Generated)))));
+            // 每次发布重写此目标；转义完整暂存路径，避免目录前缀被当成项列表。
+            items.Add(new XElement("Compile", new XAttribute("Include", EscapeMsbuild(output.Generated))));
         }
         var target = new XElement("Target", new XAttribute("Name", "UseWar3AssetManifests"),
             new XAttribute("BeforeTargets", "CoreCompile"),

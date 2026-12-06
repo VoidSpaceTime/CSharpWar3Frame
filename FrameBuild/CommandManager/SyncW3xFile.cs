@@ -15,11 +15,12 @@ public partial class CommandManager
             return;
         }
 
-        // 地图自 WE 打开后未变化：只消费标记，不解包也不回写。
+        // 地图未变时跳过 WE 回写，但非缓存构建仍须从项目读取最新文件。
         var saved = WeMarker.TryRead(markerPath);
         var map = Path.Combine(Temp, ProjectName + ".w3x");
         if (saved != null && File.Exists(map) && ContentHasher.OfFile(map) == saved.MapHash)
         {
+            if (!isCache) ProjectResourceToTemp();
             File.Delete(markerPath);
             Log.Information("地图自上次 WE 打开后未变化，跳过回同步");
             return;

@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Reflection.PortableExecutable;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FastMDX;
@@ -28,7 +31,112 @@ internal static class BuildRegression
         tests.Add(new("build", "real-callback-contract", RealCallbackContract));
         tests.Add(new("build", "pack-mode-is-obj", PackModeUnified));
         tests.Add(new("build", "we-marker-content-hash", WeMarkerContentHash));
+        tests.Add(new("build", "we-unchanged-map-refreshes-staging", () => WeUnchangedMapPackInput(useCache: false)));
+        tests.Add(new("build", "we-unchanged-map-keeps-build-cache", () => WeUnchangedMapPackInput(useCache: true)));
+        tests.Add(new("build", "we-unchanged-map-refresh-failure", WeUnchangedMapRefreshFailure));
         tests.Add(new("build", "bridge-template-release-crt", BridgeTemplateReleaseCrt));
+        tests.Add(new("build", "platform-independent-properties", PlatformIndependentProperties));
+        tests.Add(new("build", "publish-literal-paths", PublishLiteralPaths));
+    }
+
+    /// <summary>用生产参数实际发布，验证字面路径、资源清单与缓存重建。</summary>
+    private static async Task PublishLiteralPaths()
+    {
+        foreach (var (folder, specialPath) in new[] { ("publish space", false), ("publish;comma,%3B", true) })
+        {
+            using var fixture = new Fixture(useDelimitedRoot: specialPath);
+            var manager = fixture.Manager;
+            manager.BuildDstPath = Path.Combine(manager.Temp, folder, manager.ProjectName);
+            var projectPath = Path.Combine(manager.PwdProject, "sample.csproj");
+            var project = XDocument.Load(projectPath);
+            project.Root!.Element("PropertyGroup")!.Add(new XElement("GenerateRuntimeConfigurationFiles", true));
+            project.Save(projectPath);
+            var manifest = Path.Combine(manager.PwdProject, "Assets", "PublishManifest.cs");
+            var runner = new ProcessRunner();
+            ProcessResult? publish = null;
+            var packCalls = 0;
+            manager.ProcessRunner = new FakeRunner(request =>
+            {
+                if (request.Arguments[0] == "publish")
+                    return publish = runner.RunAsync(request with { FileName = Dotnet }).GetAwaiter().GetResult();
+
+                Check.That(request.Arguments[0] == "obj", "only publishing and pack stub may execute");
+                packCalls++;
+                Check.That(request.Arguments[1] == manager.WorkingBuildPath
+                    && File.Exists(Path.Combine(request.Arguments[1], "map", "project.dll")),
+                    "packer receives the original workspace path containing the actual DLL");
+                return PublishOrPack(request);
+            });
+
+            foreach (var cache in specialPath ? new[] { false, true } : new[] { false })
+            {
+                var model = cache ? "LiteralPathCachedProbe" : "LiteralPathProbe";
+                var source = $$"""
+                    using War3Frame;
+                    public static class PublishManifest {
+                        public static Assets Create() {
+                            var assets = new Assets();
+                            assets.AddModel("units\\regression\\{{model}}.mdx");
+                            return assets;
+                        }
+                    }
+                    """;
+                Fixture.Write(manifest, source);
+                publish = null;
+                packCalls = 0;
+                Check.That(await manager.Run(cache, noTest: true),
+                    $"literal-path publish ({folder}, cache={cache}): {publish?.Output}{publish?.Error}");
+                Check.That(publish?.Success == true && packCalls == 1, "real publish followed by one pack");
+                var dll = Path.Combine(manager.BuildDstPath, "map", "project.dll");
+                Check.That(File.Exists(dll), "published DLL exists at the literal destination");
+
+                // 载荷是 x86；只读元数据，避免跨架构加载。只有转换后的清单包含 .mdl 路径。
+                using var stream = File.OpenRead(dll);
+                using var pe = new PEReader(stream);
+                var generatedLiteral = Encoding.Unicode.GetBytes($@"units\regression\{model}.mdl");
+                Check.That(pe.GetMetadata().GetContent().AsSpan().IndexOf(generatedLiteral) >= 0,
+                    "actual publish compiled the current generated manifest");
+                Check.That(File.ReadAllText(manifest) == source, "publishing leaves the source manifest unchanged");
+            }
+        }
+    }
+
+    /// <summary>用实际 MSBuild 求值检查关键属性是否覆盖所有平台和配置。</summary>
+    private static async Task PlatformIndependentProperties()
+    {
+        var repository = CompilationTest.Repository;
+        var runner = new ProcessRunner();
+        var failures = new List<string>();
+        var projects = new (string Path, string[] Properties)[]
+        {
+            ("FastMDX/FastMDX.csproj", ["AllowUnsafeBlocks"]),
+            ("War3Frame/War3Frame.csproj", ["IsAotCompatible", "EnableAotAnalyzer"])
+        };
+
+        foreach (var configuration in new[] { "Debug", "Release" })
+        foreach (var platform in new[] { "AnyCPU", "x86", "x64" })
+        foreach (var (path, properties) in projects)
+        {
+            var result = await runner.RunAsync(new ProcessRequest(Dotnet,
+                ["msbuild", Path.Combine(repository, path), $"-p:Configuration={configuration}",
+                    $"-p:Platform={platform}", $"-getProperty:{string.Join(",", properties)}"],
+                repository, Timeout: TimeSpan.FromSeconds(30)));
+            var label = $"{path} {configuration}|{platform}";
+            Check.That(result.Success, $"{label} property evaluation failed: {result.Output}{result.Error}");
+
+            // 单属性输出纯文本；多属性输出 JSON。
+            using var document = properties.Length > 1 ? JsonDocument.Parse(result.Output) : null;
+            foreach (var property in properties)
+            {
+                var actual = document == null
+                    ? result.Output.Trim()
+                    : document.RootElement.GetProperty("Properties").GetProperty(property).GetString();
+                if (!string.Equals(actual, "true", StringComparison.OrdinalIgnoreCase))
+                    failures.Add($"{label}: {property}='{actual}'");
+            }
+        }
+
+        Check.That(failures.Count == 0, "platform-independent properties must be true:\n" + string.Join("\n", failures));
     }
 
     /// <summary>用仓库内三份真实 callback 走 Run，核对声明改写、模式切换与行尾保持。</summary>
@@ -152,6 +260,92 @@ internal static class BuildRegression
         manager.SyncW3xFile(false);
         Check.That(Directory.GetDirectories(manager.Temp, manager.ProjectName + ".backup-*").Length == 2,
             "legacy marker also backs up");
+    }
+
+    /// <summary>检查 WE 地图未变时，首次打包使用项目新输入或显式缓存。</summary>
+    private static async Task WeUnchangedMapPackInput(bool useCache)
+    {
+        using var fixture = new Fixture();
+        var manager = fixture.Manager;
+        var project = Path.Combine(manager.PwdProject, "w3x");
+        var table = Path.Combine(project, "table");
+        var source = Path.Combine(table, "unit.ini");
+        var removed = Path.Combine(table, "old.ini");
+        Fixture.Write(source, "v1");
+        Fixture.Write(removed, "old");
+
+        var packInputs = new List<(string Version, bool HasNew, bool HasOld)>();
+        var commands = new List<string>();
+        manager.ProcessRunner = new FakeRunner(request =>
+        {
+            var operation = request.Arguments[0];
+            commands.Add(operation);
+            if (operation == "obj")
+            {
+                var packTable = Path.Combine(request.Arguments[1], "table");
+                packInputs.Add((File.ReadAllText(Path.Combine(packTable, "unit.ini")),
+                    File.Exists(Path.Combine(packTable, "new.ini")), File.Exists(Path.Combine(packTable, "old.ini"))));
+            }
+            return operation is "publish" or "obj" ? PublishOrPack(request) : new(1, "", $"unexpected {operation}");
+        });
+        Check.That(await manager.Run(false, true), "baseline run builds v1");
+        Check.That(packInputs.SequenceEqual(new[] { ("v1", false, true) }), "baseline pack saw v1 and old.ini");
+        packInputs.Clear();
+        commands.Clear();
+
+        var (marker, editorMap) = WriteUnchangedWeMarker(manager);
+        var beforeMap = ContentHasher.OfFile(editorMap);
+        var sharedTable = Path.Combine(manager.TempProjectBuildPath, "table");
+        var beforeShared = ContentHasher.OfDirectory(sharedTable);
+        Fixture.Write(source, "v2");
+        File.Delete(removed);
+        Fixture.Write(Path.Combine(table, "new.ini"), "new");
+        var beforeProject = ContentHasher.OfDirectory(project);
+
+        Check.That(await manager.Run(useCache, true), "run after WE opened but did not save");
+        Check.That(commands.SequenceEqual(new[] { "publish", "obj" }), "no WE unpack and no client launch");
+        var expected = useCache ? ("v1", false, true) : ("v2", true, false);
+        Check.That(packInputs.SequenceEqual(new[] { expected }),
+            $"expected pack input {expected}, got {string.Join(", ", packInputs)}");
+        if (useCache)
+            Check.That(ContentHasher.OfDirectory(sharedTable) == beforeShared, "explicit cache does not refresh shared staging");
+        Check.That(!File.Exists(marker), "successful run consumes the unchanged marker");
+        Check.That(ContentHasher.OfFile(editorMap) == beforeMap && ContentHasher.OfDirectory(project) == beforeProject,
+            "editor map and project files were not overwritten");
+        Check.That(Directory.GetDirectories(manager.Temp, manager.ProjectName + ".backup-*").Length == 0,
+            "unchanged editor map needs no backup");
+    }
+
+    /// <summary>项目刷新失败时保留标记，并在发布、打包之前中断。</summary>
+    private static async Task WeUnchangedMapRefreshFailure()
+    {
+        using var fixture = new Fixture();
+        var manager = fixture.Manager;
+        var table = Path.Combine(manager.PwdProject, "w3x", "table");
+        Fixture.Write(Path.Combine(table, "unit.ini"), "v1");
+        manager.ProjectResourceToTemp();
+        var (marker, editorMap) = WriteUnchangedWeMarker(manager);
+        var beforeMarker = File.ReadAllText(marker);
+        var beforeMap = ContentHasher.OfFile(editorMap);
+        Directory.Move(table, Path.Combine(fixture.Root, "moved-table"));
+        var calls = 0;
+        manager.ProcessRunner = new FakeRunner(request => { calls++; return PublishOrPack(request); });
+
+        Check.That(!await manager.Run(false, true), "missing project table must fail even when the WE map is unchanged");
+        Check.That(File.Exists(marker) && File.ReadAllText(marker) == beforeMarker, "refresh failure retains the original marker");
+        Check.That(calls == 0 && !Directory.Exists(manager.BuildDstPath), "failure stops before publish and pack");
+        Check.That(ContentHasher.OfFile(editorMap) == beforeMap, "failure leaves the editor map intact");
+    }
+
+    /// <summary>模拟 WE 打开地图时记录的双摘要，随后不修改编辑器地图。</summary>
+    private static (string Marker, string Map) WriteUnchangedWeMarker(CommandManager manager)
+    {
+        var map = Path.Combine(manager.Temp, manager.ProjectName + ".w3x");
+        Fixture.Write(map, "editor map unchanged");
+        var marker = Path.Combine(manager.TempProjectBuildPath, ".we");
+        Fixture.Write(marker, new WeMarker(ContentHasher.OfFile(map),
+            ContentHasher.OfDirectory(Path.Combine(manager.PwdProject, "w3x"))).Serialize());
+        return (marker, map);
     }
 
     /// <summary>Template 的 JIT 桥必须是 Release 构建：只允许可再发行 CRT，不得依赖调试版。</summary>
@@ -428,11 +622,15 @@ internal static class BuildRegression
 
     internal sealed class Fixture : IDisposable
     {
-        internal readonly string Root = Path.Combine(Path.GetTempPath(), "War3Frame-regression-" + Guid.NewGuid().ToString("N"));
+        internal readonly string Root;
         internal ConfigPath Config { get; }
         internal CommandManager Manager { get; }
-        internal Fixture()
+
+        /// <summary>创建隔离夹具，可用带分号和逗号的根目录验证发布。</summary>
+        internal Fixture(bool useDelimitedRoot = false)
         {
+            var suffix = useDelimitedRoot ? ";with,delimiters" : "";
+            Root = Path.Combine(Path.GetTempPath(), "War3Frame-regression-" + Guid.NewGuid().ToString("N") + suffix);
             Config = new ConfigPath { Pwd = Root, War3 = Path.Combine(Root, "game"), We = Path.Combine(Root, "we"), W3x2lni = Path.Combine(Root, "w2l"), Assets = Path.Combine(Root, "assets") };
             foreach (var directory in new[] { Config.Pwd, Config.War3, Config.We, Config.W3x2lni, Config.Assets }) Directory.CreateDirectory(directory);
             Manager = new CommandManager(Config, "sample", BuildModeEnum.Build);
