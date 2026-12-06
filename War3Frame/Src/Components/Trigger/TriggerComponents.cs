@@ -51,6 +51,8 @@ public static class EventTypeRegistry
         Register<UnitLeveledEvent>();
         Register<AbilityUpgradedEvent>();
         Register<ProjectileExpiredEvent>();
+        Register<AuraEnteredEvent>();
+        Register<AuraExitedEvent>();
     }
 }
 

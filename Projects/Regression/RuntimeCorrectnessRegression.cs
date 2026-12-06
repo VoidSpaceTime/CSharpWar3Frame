@@ -59,6 +59,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-binder-keeps-timed-on-leave", AuraBinderKeepsTimedOnLeave));
         tests.Add(new(Group, "AURA-binder-keeps-covered-buff", AuraBinderKeepsBuffCoveredByAnotherEmitter));
         tests.Add(new(Group, "AURA-ground-area-uses-binder", GroundAreaUsesAuraBinder));
+        tests.Add(new(Group, "AURA-membership-events", AuraEmitsMembershipEvents));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -843,6 +844,44 @@ internal static class RuntimeCorrectnessRegression
         AuraBinder.Release(area);
         Check.That(MemberCount(area) == 0 && CountBuffs(store, "ground:t") == 0,
             "releasing the area detaches members and removes the permanent buff");
+    }
+
+    /// <summary>AURA：开启成员事件后，进入/离开/发射器释放各广播一次并携带双方实体。</summary>
+    private static void AuraEmitsMembershipEvents()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var emitter = AuraEmitter(store, 0, 0, 100, "aura:events", 5f);
+        emitter.AddComponent(new AuraPolicy { emitMembershipEvents = true });
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(emitter);
+
+        Check.That(store.Query<AuraEnteredEvent>().Count == 1, "entering broadcasts one event");
+        var enteredAura = default(Entity);
+        var enteredUnit = default(Entity);
+        store.Query<AuraEnteredEvent>().ForEachEntity((ref AuraEnteredEvent entered, Entity _) =>
+        {
+            enteredAura = entered.aura;
+            enteredUnit = entered.unit;
+        });
+        Check.That(enteredAura == emitter && enteredUnit == unit, "entered event carries emitter and unit");
+
+        unit.AddComponent(new Position(1000, 0, 0));
+        grid.Update(new UpdateTick(.05f, .1f));
+        AuraBinder.Update(emitter);
+        Check.That(store.Query<AuraExitedEvent>().Count == 1, "leaving broadcasts one exit event");
+        Check.That(store.Query<AuraEnteredEvent>().Count == 1, "refresh does not broadcast extra enter events");
+
+        unit.AddComponent(new Position(10, 0, 0));
+        grid.Update(new UpdateTick(.05f, .15f));
+        AuraBinder.Update(emitter);
+        AuraBinder.Release(emitter);
+        Check.That(store.Query<AuraExitedEvent>().Count == 2, "releasing the emitter broadcasts an exit event");
     }
 
     // ---------------- B tick 中断异常 ----------------

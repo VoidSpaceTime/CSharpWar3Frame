@@ -68,6 +68,29 @@ public struct AuraPolicy : IComponent
 
     /// <summary>距上次刷新的累计时间，由使用方推进。</summary>
     public float timeSinceUpdate;
+
+    /// <summary>是否在成员进入/离开时广播事件；默认关闭，按玩法需要开启。</summary>
+    public bool emitMembershipEvents;
+}
+
+/// <summary>单位成为发射器成员的事实（由 Once 事件清理系统统一删除）。</summary>
+public struct AuraEnteredEvent : IComponent
+{
+    /// <summary>发射器实体（光环或地面区域）。</summary>
+    public Entity aura;
+
+    /// <summary>进入范围的单位。</summary>
+    public Entity unit;
+}
+
+/// <summary>单位离开发射器范围（含发射器被移除）的事实。</summary>
+public struct AuraExitedEvent : IComponent
+{
+    /// <summary>发射器实体（光环或地面区域）。</summary>
+    public Entity aura;
+
+    /// <summary>离开范围的单位。</summary>
+    public Entity unit;
 }
 
 /// <summary>

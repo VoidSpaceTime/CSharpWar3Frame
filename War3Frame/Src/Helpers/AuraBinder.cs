@@ -1,5 +1,6 @@
 using Friflo.Engine.ECS;
 using War3Frame.Components;
+using War3Frame.Src.Components;
 
 namespace War3Frame.Helpers;
 
@@ -54,7 +55,10 @@ public static class AuraBinder
 
             inRange.Add(unit.Id);
             if (!members.ContainsKey(unit.Id))
+            {
                 store.CreateEntity(new AuraMemberLink { emitter = emitter, unit = unit });
+                EmitEntered(emitter, unit);
+            }
 
             ApplyOrRefresh(store, emitter, unit, payload);
         }
@@ -68,7 +72,10 @@ public static class AuraBinder
                 member.Link.DeleteEntity();
 
             if (!member.Unit.IsNull)
+            {
+                EmitExited(emitter, member.Unit);
                 RemoveIfUncovered(store, emitter, member.Unit, payload);
+            }
         }
     }
 
@@ -96,7 +103,10 @@ public static class AuraBinder
             linkEntity.DeleteEntity();
 
             if (!unit.IsNull)
+            {
+                EmitExited(emitter, unit);
                 RemoveIfUncovered(emitter.Store, emitter, unit, payload);
+            }
         }
     }
 
@@ -238,5 +248,48 @@ public static class AuraBinder
         }
 
         return false;
+    }
+
+    private static void EmitEntered(Entity emitter, Entity unit)
+    {
+        if (!ShouldEmitMembership(emitter))
+            return;
+
+        emitter.Store.CreateEntity(
+            new AuraEnteredEvent { aura = emitter, unit = unit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<AuraEnteredEvent>(),
+                source = ResolveOwner(emitter),
+                target = unit
+            });
+    }
+
+    private static void EmitExited(Entity emitter, Entity unit)
+    {
+        if (!ShouldEmitMembership(emitter))
+            return;
+
+        emitter.Store.CreateEntity(
+            new AuraExitedEvent { aura = emitter, unit = unit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<AuraExitedEvent>(),
+                source = ResolveOwner(emitter),
+                target = unit
+            });
+    }
+
+    private static bool ShouldEmitMembership(Entity emitter)
+    {
+        return emitter.TryGetComponent<AuraPolicy>(out var policy) && policy.emitMembershipEvents;
+    }
+
+    /// <summary>事件来源：跟随 owner 的发射器取 owner，其余（地面区域）为空。</summary>
+    private static Entity ResolveOwner(Entity emitter)
+    {
+        return emitter.TryGetComponent<AuraAnchor>(out var anchor) && anchor.followOwner
+            ? anchor.owner
+            : default;
     }
 }
