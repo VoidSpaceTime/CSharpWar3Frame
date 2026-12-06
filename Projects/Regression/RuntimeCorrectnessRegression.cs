@@ -53,6 +53,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "T1-event-marker-carries-actors", EventMarkerCarriesActors));
         tests.Add(new(Group, "T2-trigger-actions-write-intents", TriggerActionsWriteIntents));
         tests.Add(new(Group, "T5-trigger-spec-validation", TriggerSpecValidation));
+        tests.Add(new(Group, "T3-trigger-chain-depth", TriggerChainDepthIsBounded));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -584,6 +585,78 @@ internal static class RuntimeCorrectnessRegression
 
         Check.That(rejected, "invalid BuffApply params are rejected at registration");
         Check.That(store.Query<TriggerSpec>().Count == 0, "rejected rule is not created");
+    }
+
+    /// <summary>
+    /// T3：触发链深度从动作请求传到下一跳事件；超过上限的事件不再匹配规则。
+    /// </summary>
+    private static void TriggerChainDepthIsBounded()
+    {
+        var store = new EntityStore();
+        var root = new SystemRoot(store);
+        root.Add(new TriggerSystem());
+
+        var caster = Caster(store);
+        var target = Caster(store);
+        var fired = 0;
+        var counter = TriggerActionRegistry.Register((_, _) => fired++);
+
+        TriggerHelper.Register(store, b => b
+            .OnEvent<DamageEvent>()
+            .Then(TriggerActions.Damage(5f))
+            .Then(new TriggerAction { actionId = counter }));
+
+        var first = store.CreateEntity(new DamageEvent { source = caster, target = target, finalDamage = 1f });
+        first.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+            source = caster,
+            target = target,
+            chainDepth = 3
+        });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(fired == 1, "an event below the cap fires its rule");
+
+        var requestDepth = -1;
+        store.Query<DamageRequest>().ForEachEntity((ref DamageRequest _, Entity entity) =>
+            requestDepth = entity.GetComponent<TriggerChain>().depth);
+        Check.That(requestDepth == 4, "the action request carries parent depth + 1");
+
+        var resolve = new SystemRoot(store);
+        resolve.Add(new DamageResolveSystem());
+        resolve.Update(new UpdateTick(.05f, .1f));
+
+        var deepest = 0;
+        store.Query<DamageEvent>().ForEachEntity((ref DamageEvent _, Entity entity) =>
+        {
+            var depth = entity.GetComponent<TriggerEventMarker>().chainDepth;
+            if (depth > deepest) deepest = depth;
+        });
+        Check.That(deepest == 4, "the resolver copies chain depth to the next event");
+
+        var capStore = new EntityStore();
+        var capRoot = new SystemRoot(capStore);
+        capRoot.Add(new TriggerSystem());
+        var capFired = 0;
+        var capCounter = TriggerActionRegistry.Register((_, _) => capFired++);
+        TriggerHelper.Register(capStore, b => b
+            .OnEvent<DamageEvent>()
+            .Then(new TriggerAction { actionId = capCounter }));
+
+        var capCaster = Caster(capStore);
+        var capTarget = Caster(capStore);
+        var capped = capStore.CreateEntity(new DamageEvent { source = capCaster, target = capTarget, finalDamage = 1f });
+        capped.AddComponent(new TriggerEventMarker
+        {
+            eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+            source = capCaster,
+            target = capTarget,
+            chainDepth = TriggerChainRules.MaxDepth + 1
+        });
+        capRoot.Update(new UpdateTick(.05f, .15f));
+
+        Check.That(capFired == 0, "events beyond the cap do not fire rules");
+        Check.That(capStore.Query<DamageRequest>().Count == 0, "events beyond the cap create no request");
     }
 
     // ---------------- B tick 中断异常 ----------------

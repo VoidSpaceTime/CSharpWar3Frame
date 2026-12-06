@@ -1159,7 +1159,8 @@ public class DamageResolveSystem : QuerySystem<DamageRequest>
             {
                 eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
                 source = request.source,
-                target = request.target
+                target = request.target,
+                chainDepth = TriggerChainRules.DepthOf(requestEntity)
             });
 
             // ---------- 6. PostProcess 钩子位（Event 后、死亡判定前）：吸血/反射及外部扩展 ----------
@@ -1218,7 +1219,8 @@ public class HealResolveSystem : QuerySystem<HealRequest>
             {
                 eventTypeId = EventTypeRegistry.Get<HealEvent>(),
                 source = request.source,
-                target = request.target
+                target = request.target,
+                chainDepth = TriggerChainRules.DepthOf(requestEntity)
             });
 
             requestEntity.DeleteEntity();
@@ -1246,7 +1248,7 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
         {
             if (!request.target.IsNull)
             {
-                ApplyBuff(request);
+                ApplyBuff(request, TriggerChainRules.DepthOf(requestEntity));
             }
 
             if (!requestEntity.IsNull)
@@ -1254,7 +1256,7 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
         }
     }
 
-    private static void ApplyBuff(BuffApplyRequest request)
+    private static void ApplyBuff(BuffApplyRequest request, int chainDepth)
     {
         // kind 显式判定：request.kind 优先；旧触发器路径（无 kind 时）按 tick 参数推断。
         // DoT 型不贡献属性，attrTypeId 作为载体属性；非 DoT 型 attrTypeId 是目标属性
@@ -1297,7 +1299,8 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
         {
             eventTypeId = EventTypeRegistry.Get<BuffAppliedEvent>(),
             source = request.source,
-            target = request.target
+            target = request.target,
+            chainDepth = chainDepth
         });
     }
 }

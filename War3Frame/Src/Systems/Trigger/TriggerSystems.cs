@@ -77,6 +77,10 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
         foreach (var eventEntity in _events)
         {
             var marker = eventEntity.GetComponent<TriggerEventMarker>();
+            // 链深超限：只等 EventCleanupSystem 清理，不再匹配任何规则，避免连锁无限扩散。
+            if (marker.chainDepth > TriggerChainRules.MaxDepth)
+                continue;
+
             EvaluateRules(eventEntity, marker.eventTypeId, _universalRules);
             if (_rulesByType.TryGetValue(marker.eventTypeId, out var typedRules))
                 EvaluateRules(eventEntity, marker.eventTypeId, typedRules);

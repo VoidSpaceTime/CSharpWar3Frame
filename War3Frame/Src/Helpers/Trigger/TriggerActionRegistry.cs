@@ -74,7 +74,7 @@ public static class TriggerActionRegistry
                 source = source,
                 target = target,
             }
-        });
+        }, new TriggerChain { depth = NextDepth(ctx) });
     }
 
     /// <summary>内置：治疗（paramF[0]=amount），创建 HealRequest 独立实体。</summary>
@@ -90,7 +90,7 @@ public static class TriggerActionRegistry
             source = source,
             target = target,
             amount = GetF(a.paramF, 0)
-        });
+        }, new TriggerChain { depth = NextDepth(ctx) });
     }
 
     /// <summary>
@@ -114,7 +114,7 @@ public static class TriggerActionRegistry
             value = GetF(a.paramF, 2),
             duration = GetF(a.paramF, 3),
             refreshBehavior = default
-        });
+        }, new TriggerChain { depth = NextDepth(ctx) });
     }
 
     /// <summary>
@@ -157,6 +157,12 @@ public static class TriggerActionRegistry
             targetX = GetF(a.paramF, 0),
             targetY = GetF(a.paramF, 1)
         });
+    }
+
+    /// <summary>下一跳链深 = 当前事件链深 + 1，供动作创建的请求实体携带。</summary>
+    private static int NextDepth(TriggerContext ctx)
+    {
+        return ctx.EventEntity.GetComponent<TriggerEventMarker>().chainDepth + 1;
     }
 
     private static float GetF(float[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : 0f;

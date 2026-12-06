@@ -73,6 +73,34 @@ public struct TriggerEventMarker : IComponent
     /// 条件 <c>TargetIs</c> 直接读取该字段，不再按事件类型分支。
     /// </summary>
     public Entity target;
+
+    /// <summary>
+    /// 触发链深度：0 表示由系统/原生直接产生；由触发器动作间接产生的事件为上一跳深度 +1。
+    /// 超过 <see cref="TriggerChainRules.MaxDepth"/> 的事件不再参与规则匹配，防止连锁无限扩散。
+    /// </summary>
+    public int chainDepth;
+}
+
+/// <summary>
+/// 触发链深度载体：触发器动作创建的请求实体携带它，结算系统据此把深度写入下一跳事件标记。
+/// </summary>
+public struct TriggerChain : IComponent
+{
+    /// <summary>该请求在当前连锁中的深度。</summary>
+    public int depth;
+}
+
+/// <summary>触发链深度规则：默认上限与读取入口。</summary>
+public static class TriggerChainRules
+{
+    /// <summary>允许的最大连锁深度（含首次触发）。超过后事件只清理、不匹配规则。</summary>
+    public const int MaxDepth = 16;
+
+    /// <summary>读取实体携带的链深；无 <see cref="TriggerChain"/> 视为 0。</summary>
+    public static int DepthOf(Entity entity)
+    {
+        return !entity.IsNull && entity.TryGetComponent<TriggerChain>(out var chain) ? chain.depth : 0;
+    }
 }
 
 /// <summary>条件组合模式（单根：整组 All 或 Any，叶子可 not）。</summary>
