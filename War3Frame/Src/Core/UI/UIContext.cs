@@ -37,6 +37,15 @@ public sealed class UIContext
     /// <summary>当前进入命中集的控件数量。</summary>
     public int HitCount => _hits.Count;
 
+    /// <summary>布局真正执行解析的次数（诊断用；无脏变化时不增加）。</summary>
+    public int LayoutResolveCount { get; internal set; }
+
+    internal bool LayoutDirty { get; private set; }
+
+    internal void MarkLayoutDirty() => LayoutDirty = true;
+
+    internal void ClearLayoutDirty() => LayoutDirty = false;
+
     /// <summary>控件是否属于本上下文的命中集。</summary>
     public bool Contains(UIComponent control) => _hits.ContainsKey(control.ControlId);
 

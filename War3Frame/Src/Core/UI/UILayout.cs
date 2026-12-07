@@ -33,6 +33,11 @@ public static class UILayout
     public static void ResolveDirty(UIComponent root)
     {
         if (root.IsDestroyed) return;
+        var context = root.Context;
+        if (!context.LayoutDirty) return;
+
+        context.ClearLayoutDirty();
+        context.LayoutResolveCount++;
         _order.Clear();
         _seen.Clear();
         Collect(root, 0);
@@ -45,6 +50,7 @@ public static class UILayout
     public static void MarkResize(UIComponent root)
     {
         if (root.IsDestroyed) return;
+        root.Context.MarkLayoutDirty();
         MarkTree(root);
     }
 

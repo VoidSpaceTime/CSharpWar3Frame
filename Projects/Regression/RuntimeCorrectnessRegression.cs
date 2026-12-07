@@ -70,6 +70,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-dynamic-panel-after-build", PanelAddedAfterBuildIsAttached));
         tests.Add(new(Group, "UI-context-isolation", ContextIsolation));
         tests.Add(new(Group, "UI-context-input-isolation", ContextInputIsolation));
+        tests.Add(new(Group, "UI-layout-dirty-flush", LayoutDirtyFlush));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1256,6 +1257,43 @@ internal static class RuntimeCorrectnessRegression
         {
             kitA.Destroy();
             kitB.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：无几何变化时重复 FlushLayout 不再解析；变化后只解析一次。</summary>
+    private static void LayoutDirtyFlush()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var context = new UIContext();
+        var kit = new UIKit(context);
+        try
+        {
+            kit.Add(new HitPanel("p", 0.5f));
+            kit.Build();
+            kit.Show("p");
+
+            context.Root!.FlushLayout();
+            var count = context.LayoutResolveCount;
+            Check.That(count > 0, "first flush resolves the tree");
+
+            context.Root!.FlushLayout();
+            Check.That(context.LayoutResolveCount == count, "a clean flush does not resolve again");
+
+            var panel = kit.Get<HitPanel>("p")!;
+            panel.Root.Position = new UIVec(0.4f, 0.4f);
+            context.Root!.FlushLayout();
+            Check.That(context.LayoutResolveCount == count + 1,
+                "a geometry change triggers exactly one resolve");
+        }
+        finally
+        {
+            kit.Destroy();
             UIInput.ResetDispatch();
             UIHitRegistry.Reset();
             UIInputQueue.Reset();

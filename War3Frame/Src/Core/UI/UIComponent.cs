@@ -171,6 +171,7 @@ public abstract class UIComponent
         child.SetContext(Context);
         child.AnchorDirty = true;
         SyncInteractive();
+        Context.MarkLayoutDirty();
         OnChildAdded(child);
     }
 
@@ -275,6 +276,7 @@ public abstract class UIComponent
         DetachPoint();
         _lowNodes.Clear();
         Context.RemoveHit(this);
+        Context.MarkLayoutDirty();
         OnDestroy();
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.Destroy(Handle);
@@ -299,6 +301,8 @@ public abstract class UIComponent
             root = root.Parent;
         if (UIInputQueue.ConsumeResize())
             UILayout.MarkResize(root);
+        if (!root.Context.LayoutDirty)
+            return;
         UILayout.ResolveDirty(root);
         if (UIRuntime.NativeReady)
             Project(root);
@@ -307,6 +311,7 @@ public abstract class UIComponent
     private void MarkDirty()
     {
         AnchorDirty = true;
+        Context.MarkLayoutDirty();
         foreach (var node in _lowNodes)
             node.AnchorDirty = true;
     }
