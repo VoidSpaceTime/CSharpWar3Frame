@@ -1,5 +1,5 @@
-// War3Frame 最小行为模板集。
-// 只放代码无法实现的帧行为（多行文本 + 内建滚动条），样式仍由 UITheme / FrameHelper 控制。
+// War3Frame 最小模板集：
+// 行为层（TEXTAREA + 滚动条）+ 基础文字/面板样式。复杂按钮状态仍由代码绘制。
 IncludeFile "UI\FrameDef\Glue\BattleNetTemplates.fdf",
 
 Frame "TEXTAREA" "WF_TEXTAREA" {
@@ -9,4 +9,27 @@ Frame "TEXTAREA" "WF_TEXTAREA" {
     TextAreaScrollBar "WF_TEXTAREA_SCROLLBAR",
     Frame "SCROLLBAR" "WF_TEXTAREA_SCROLLBAR" INHERITS WITHCHILDREN "BattleNetScrollBarTemplate" {
     }
+}
+
+Frame "TEXT" "WF_TEXT" {
+    UseActiveContext,
+    DecorateFileNames,
+    FontFlags "FIXEDSIZE",
+    FontColor 1.0 1.0 1.0 1.0,
+    FontShadowColor 0.0 0.0 0.0 0.8,
+    FontShadowOffset 0.0004 -0.0004,
+    Text "",
+}
+
+Frame "TEXT" "WF_TEXT_SMALL" INHERITS "WF_TEXT" {
+    FontColor 0.9 0.9 0.9 1.0,
+}
+
+Frame "TEXT" "WF_TEXT_TITLE" INHERITS "WF_TEXT" {
+    FontColor 1.0 0.85 0.4 1.0,
+}
+
+Frame "BACKDROP" "WF_PANEL" {
+    Background "UI\Widgets\Console\Human\Human-Console-Background.blp",
+    BackgroundInsets 0.002 0.002 0.002 0.002,
 }

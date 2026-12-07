@@ -420,12 +420,23 @@ public interface ILayout
 
 public class UIFrame : UIComponent
 {
-    public UIFrame(int parent, string? texture = null) : base(parent)
+    public UIFrame(int parent, string? texture = null, string? template = null) : base(parent)
     {
         MouseFilter = MouseFilter.Stop;
         Interactive = true;
         if (UIRuntime.NativeReady)
-            Handle = FrameHelper.CreateBackdrop(parent, texture);
+        {
+            if (string.IsNullOrEmpty(template))
+            {
+                Handle = FrameHelper.CreateBackdrop(parent, texture);
+            }
+            else
+            {
+                Handle = FrameHelper.CreateByTag("BACKDROP", $"WF_Frame{ControlId}", parent, template!);
+                if (Handle != 0 && !string.IsNullOrEmpty(texture))
+                    FrameHelper.SetTexture(Handle, texture!);
+            }
+        }
     }
 
     /// <summary>设置背景贴图。</summary>
@@ -476,13 +487,24 @@ public class UIText : UIComponent
         }
     }
 
-    public UIText(int parent, string text = "") : base(parent)
+    public UIText(int parent, string text = "", string? template = null) : base(parent)
     {
         MouseFilter = MouseFilter.Ignore;
         Interactive = false;
         _text = text;
         if (UIRuntime.NativeReady)
-            Handle = FrameHelper.CreateText(parent, text);
+        {
+            if (string.IsNullOrEmpty(template))
+            {
+                Handle = FrameHelper.CreateText(parent, text);
+            }
+            else
+            {
+                Handle = FrameHelper.CreateByTag("TEXT", $"WF_Text{ControlId}", parent, template!);
+                if (Handle != 0 && text.Length > 0)
+                    FrameHelper.SetText(Handle, text);
+            }
+        }
     }
 
     /// <summary>设置文字颜色 (0-255)；之后主题不再覆盖该控件颜色。</summary>

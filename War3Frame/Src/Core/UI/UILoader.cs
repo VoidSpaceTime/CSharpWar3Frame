@@ -12,6 +12,18 @@ public static class UILoader
     /// <summary>多行文本区模板名。</summary>
     public const string TextAreaTemplate = "WF_TEXTAREA";
 
+    /// <summary>正文文字模板名。</summary>
+    public const string TextTemplate = "WF_TEXT";
+
+    /// <summary>次要文字模板名。</summary>
+    public const string SmallTextTemplate = "WF_TEXT_SMALL";
+
+    /// <summary>标题文字模板名。</summary>
+    public const string TitleTextTemplate = "WF_TEXT_TITLE";
+
+    /// <summary>面板底板模板名。</summary>
+    public const string PanelTemplate = "WF_PANEL";
+
     private static bool _loaded;
 
     /// <summary>是否已尝试加载模板。</summary>

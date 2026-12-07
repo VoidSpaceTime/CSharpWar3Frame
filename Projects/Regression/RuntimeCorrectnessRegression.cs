@@ -77,6 +77,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-focus-context", FocusIsPerContext));
         tests.Add(new(Group, "UI-scroll-clamp", ScrollContainerClampsOffset));
         tests.Add(new(Group, "UI-textarea-template", TextAreaTemplateMode));
+        tests.Add(new(Group, "UI-style-template-creation", StyleTemplateCreation));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1495,6 +1496,21 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(textView.Anchor.W, 0.4f, "text area fills the container width");
         Check.Near(textView.Anchor.H, 0.3f, "text area fills the container height");
         Check.Near(scroll.MaxScroll, 0f, "textarea mode disables manual scrolling");
+    }
+
+    /// <summary>UI：样式模板常量存在，非原生环境用模板创建不产生句柄。</summary>
+    private static void StyleTemplateCreation()
+    {
+        Check.That(!string.IsNullOrEmpty(UILoader.TextTemplate)
+                    && !string.IsNullOrEmpty(UILoader.SmallTextTemplate)
+                    && !string.IsNullOrEmpty(UILoader.TitleTextTemplate)
+                    && !string.IsNullOrEmpty(UILoader.PanelTemplate),
+            "style template names are defined");
+
+        var text = new UIText(0, "x", UILoader.TextTemplate);
+        var panel = new UIFrame(0, template: UILoader.PanelTemplate);
+        Check.That(text.Handle == 0 && panel.Handle == 0,
+            "non-native template creation keeps handles empty");
     }
 
     private sealed class ThemePanel : UIPanel
