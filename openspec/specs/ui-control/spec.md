@@ -214,3 +214,36 @@ UI 输入 SHALL 对指针、移动、滚轮、窗口缩放与按键五组原生�
 #### Scenario: 显式开启
 - **WHEN** 项目设置 `EnableKeyEvents = true` 且按键函数可用
 - **THEN** 按既有键位表注册按键事件
+
+### Requirement: 命中只派发给非 Ignore 控件
+`UILayout.Hit` 选择点击胜者时 SHALL 跳过 `MouseFilter.Ignore` 的控件；即使该控件仍在命中注册表中（`Interactive=true`），也 MUST NOT 成为胜者、MUST NOT 触发点击回调。`MouseFilter.Stop` 命中时 SHALL 吞掉世界点击；`Pass` 命中时 SHALL 派发但不单独吞世界点击。捕获中的控件优先于普通命中。
+
+#### Scenario: Ignore 控件在指针下
+- **WHEN** `Interactive=true` 但 `MouseFilter=Ignore` 的控件覆盖指针位置
+- **THEN** 它不会成为命中胜者，点击派发给其它符合条件的控件或世界
+
+#### Scenario: Stop 控件在指针下
+- **WHEN** `MouseFilter=Stop` 的控件覆盖指针位置
+- **THEN** 它成为胜者，且该次点击吞掉世界点击
+
+### Requirement: 销毁控件清理指针状态
+控件销毁时，输入系统 SHALL 清空仍指向它的捕获、悬停与双击候选引用，避免后续派发或公开查询读到已销毁对象。
+
+#### Scenario: 拖拽中销毁
+- **WHEN** 控件处于捕获状态时被销毁
+- **THEN** `UIInput.Capture` 立即变为空
+
+### Requirement: 固定层级宿主树与动态面板挂载
+`UIKit.Build` SHALL 在 `GameUI` 下创建一个不参与命中的根容器，并按 `UILayer` 枚举顺序为每个层创建一个全屏层容器：`Background → Panel → Popup → Modal → Tooltip`。面板根控件 SHALL 原生父节点为所属层容器，并在逻辑树上通过 `AddChild` 挂到同一容器；Tooltip SHALL 挂到 Tooltip 层。`UIInput.Root` SHALL 指向根容器，所有面板共享同一命中与布局树。`Build` 之后调用 `Add` SHALL 立即初始化该面板并挂到对应层，MUST NOT 等待再次 `Build`。`Destroy` SHALL 依次销毁面板、Tooltip、层容器与根容器，并在根容器被销毁前清空 `UIInput.Root`。
+
+#### Scenario: 多面板各自命中
+- **WHEN** 两个 Panel 层面板各有一个按钮且都显示
+- **THEN** 在各自按钮区域点击时分别命中对应按钮，不被"最后创建面板"吞掉
+
+#### Scenario: 构建后新增面板
+- **WHEN** `Build` 之后 `Add` 一个新面板
+- **THEN** 该面板立即初始化、挂到所属层，`Show` 后可见
+
+#### Scenario: 层容器保证跨层顺序
+- **WHEN** 构建后再向 Panel 层加入面板
+- **THEN** 其原生父节点是 Panel 层容器，MUST NOT 压过 Popup/Tooltip 层
