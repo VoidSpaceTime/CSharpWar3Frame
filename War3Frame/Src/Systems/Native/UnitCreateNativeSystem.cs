@@ -28,6 +28,14 @@ public class UnitCreateNativeSystem : QuerySystem<UnitCreateNativeRequest>
             }
 
             var junit = JassApi.CreateUnit(request.player, request.unitTypeId, request.x, request.y, request.facing);
+            if (junit.Handle == 0)
+            {
+                // 原生创建失败：保留 ECS 实体但不写 UnitNative，避免后续用 0 句柄驱动原生。
+                Console.WriteLine($"[War3Frame] CreateUnit 返回 0，实体 {entity.Id} 未获得原生句柄");
+                toRemoveRequest.Add(entity);
+                return;
+            }
+
             HandleHelper.HandleAdd(junit);
             // 属性投影按 0..10000 归一化写入，必须先把原生上限拉到同一刻度，否则首帧会被截断。
             UnitNativeState.InitializeFull(junit);

@@ -15,21 +15,31 @@ public static class NativeEntityIndex
 {
     private static readonly Dictionary<int, Entity> _byNativeHandle = new();
 
-    /// <summary>登记 native handle → entity 映射（重复登记以新 entity 覆盖）。</summary>
+    /// <summary>登记 native handle → entity 映射（重复登记以新 entity 覆盖；0 句柄忽略）。</summary>
     public static void Register(Entity entity, JHandle native)
     {
+        if (native is null || native.Handle == 0)
+            return;
+
         _byNativeHandle[JassApi.GetHandleId(native)] = entity;
     }
 
-    /// <summary>注销 native handle 映射（不存在时静默）。</summary>
+    /// <summary>注销 native handle 映射（不存在、null 或 0 句柄时静默）。</summary>
     public static void Unregister(JHandle native)
     {
+        if (native is null || native.Handle == 0)
+            return;
+
         _byNativeHandle.Remove(JassApi.GetHandleId(native));
     }
 
-    /// <summary>按 native handle 反查 ECS 实体；未登记返回 false。</summary>
+    /// <summary>按 native handle 反查 ECS 实体；null/0 句柄或未登记返回 false。</summary>
     public static bool TryGetByNative(JHandle native, out Entity entity)
     {
+        entity = default;
+        if (native is null || native.Handle == 0)
+            return false;
+
         return _byNativeHandle.TryGetValue(JassApi.GetHandleId(native), out entity);
     }
 }

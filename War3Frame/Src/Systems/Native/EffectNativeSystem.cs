@@ -33,10 +33,17 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
             var needsFullSync = false;
             if (!entity.TryGetComponent<EffectNative>(out var native))
             {
-                // 首次遇到 EffectBase 时创建原生句柄；本轮直接全字段同步，无需再挂一次脏标记。
+                // 首次遇到 EffectBase 时创建原生句柄；创建失败则回收视觉实体，避免用 0 句柄同步。
+                var handle = CreateNativeEffect(entity, effect);
+                if (handle.Handle == 0)
+                {
+                    _toDelete.Add(entity);
+                    return;
+                }
+
                 native = new EffectNative
                 {
-                    effect = CreateNativeEffect(entity, effect)
+                    effect = handle
                 };
                 needsFullSync = true;
             }

@@ -79,6 +79,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-textarea-template", TextAreaTemplateMode));
         tests.Add(new(Group, "UI-style-template-creation", StyleTemplateCreation));
         tests.Add(new(Group, "N1-native-null-string", NativeRejectsNullString));
+        tests.Add(new(Group, "N2-native-zero-handle", NativeZeroHandleGuards));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1528,6 +1529,21 @@ internal static class RuntimeCorrectnessRegression
         }
 
         Check.That(rejected, "null native string argument is rejected with ArgumentException");
+    }
+
+    /// <summary>N2：0 原生句柄不登记引用、不进入反查索引。</summary>
+    private static void NativeZeroHandleGuards()
+    {
+        var store = new EntityStore();
+        var entity = store.CreateEntity();
+
+        HandleHelper.HandleAdd(default);
+        HandleHelper.HandleRemove(default);
+        NativeEntityIndex.Register(entity, default);
+        NativeEntityIndex.Unregister(default);
+
+        Check.That(!NativeEntityIndex.TryGetByNative(default, out _),
+            "zero native handle is never indexed");
     }
 
     private sealed class ThemePanel : UIPanel
