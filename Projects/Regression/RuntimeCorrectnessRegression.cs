@@ -75,6 +75,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-adaptive-scale", AdaptiveScaleUsesClientSize));
         tests.Add(new(Group, "UI-theme-text", ThemeAppliesTextStyle));
         tests.Add(new(Group, "UI-focus-context", FocusIsPerContext));
+        tests.Add(new(Group, "UI-scroll-clamp", ScrollContainerClampsOffset));
+        tests.Add(new(Group, "UI-textarea-template", TextAreaTemplateMode));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1436,6 +1438,63 @@ internal static class RuntimeCorrectnessRegression
             UIHitRegistry.Reset();
             UIInputQueue.Reset();
         }
+    }
+
+    /// <summary>UI：滚动容器按内容高度钳制偏移，滚动后子控件位置更新。</summary>
+    private static void ScrollContainerClampsOffset()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var scroll = new ScrollContainer(0)
+        {
+            Size = new UIVec(0.2f, 0.2f),
+            Position = new UIVec(0.5f, 0.5f)
+        };
+        var first = new UIText(0) { MinSize = new UIVec(0.1f, 0.15f) };
+        var second = new UIText(0) { MinSize = new UIVec(0.1f, 0.15f) };
+        scroll.AddChild(first);
+        scroll.AddChild(second);
+        scroll.FlushLayout();
+
+        Check.Near(scroll.MaxScroll, 0.1f, "content taller than viewport is scrollable");
+        Check.Near(first.Anchor.Y, 0.525f, "first child starts at the top");
+
+        scroll.Scroll = 0.1f;
+        scroll.FlushLayout();
+
+        Check.Near(scroll.Scroll, 0.1f, "scroll offset is clamped to the content height");
+        Check.Near(first.Anchor.Y, 0.425f, "scrolling moves the first child up");
+        Check.Near(second.Anchor.Y, 0.275f, "scrolling moves the second child up");
+
+        scroll.Scroll = 1f;
+        Check.Near(scroll.Scroll, 0.1f, "overscroll is clamped");
+    }
+
+    /// <summary>UI：模板加载在非原生环境不解锁；托管 TEXTAREA 时填满容器且不产生滚动。</summary>
+    private static void TextAreaTemplateMode()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        UILoader.ResetForTest();
+        UILoader.LoadTemplates();
+        Check.That(!UILoader.TemplatesLoaded, "template loading is skipped without a native runtime");
+
+        var scroll = new ScrollContainer(0)
+        {
+            Size = new UIVec(0.4f, 0.3f),
+            Position = new UIVec(0.5f, 0.5f)
+        };
+        var textView = scroll.AttachTextArea("line\nline\nline");
+        scroll.FlushLayout();
+
+        Check.That(ReferenceEquals(scroll.TextView, textView), "text view is attached to the scroll container");
+        Check.Near(textView.Anchor.W, 0.4f, "text area fills the container width");
+        Check.Near(textView.Anchor.H, 0.3f, "text area fills the container height");
+        Check.Near(scroll.MaxScroll, 0f, "textarea mode disables manual scrolling");
     }
 
     private sealed class ThemePanel : UIPanel

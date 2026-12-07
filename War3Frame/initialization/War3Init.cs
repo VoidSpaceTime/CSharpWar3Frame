@@ -31,6 +31,7 @@ public static partial class Game
         // 初始化同步接收端：DzSyncData → 全玩家回调 → UISyncRequest（tick 内消费）
         SyncHelper.Initialize(Store);
         UIRuntime.NativeReady = true;
+        UILoader.LoadTemplates();
         UIInput.RegisterNative();
         //启动中心计时器
         War3NativeBootstrap.StartMainTimer(TICK_RATE, tick =>

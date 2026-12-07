@@ -1,0 +1,12 @@
+// War3Frame 最小行为模板集。
+// 只放代码无法实现的帧行为（多行文本 + 内建滚动条），样式仍由 UITheme / FrameHelper 控制。
+IncludeFile "UI\FrameDef\Glue\BattleNetTemplates.fdf",
+
+Frame "TEXTAREA" "WF_TEXTAREA" {
+    TextAreaLineHeight 0.015,
+    TextAreaLineGap 0,
+    TextAreaInset 0.008,
+    TextAreaScrollBar "WF_TEXTAREA_SCROLLBAR",
+    Frame "SCROLLBAR" "WF_TEXTAREA_SCROLLBAR" INHERITS WITHCHILDREN "BattleNetScrollBarTemplate" {
+    }
+}

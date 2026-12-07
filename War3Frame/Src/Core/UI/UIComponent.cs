@@ -114,6 +114,13 @@ public abstract class UIComponent
     /// <summary>在父容器主轴方向占据剩余空间（竖排为高，横排为宽）。</summary>
     public bool ExpandHeight { get; set; }
 
+    /// <summary>标记本控件需要重新布局（派生控件修改布局相关状态时调用）。</summary>
+    protected void InvalidateLayout()
+    {
+        AnchorDirty = true;
+        Context.EnqueueLayoutClosure(this);
+    }
+
     /// <summary>布局测量使用的尺寸：当前尺寸与最小尺寸取大。</summary>
     public UIVec LayoutMinSize => new(MathF.Max(Anchor.W, _minSize.X), MathF.Max(Anchor.H, _minSize.Y));
 
@@ -519,6 +526,34 @@ public class UIText : UIComponent
 /// <summary>
 /// 贴图。默认为装饰，不参与命中。
 /// </summary>
+/// <summary>多行文本区：使用 WF_TEXTAREA 模板，换行、裁剪与滚动条由原生帧负责。</summary>
+public class UITextArea : UIComponent
+{
+    private string _text = "";
+
+    /// <summary>文本内容。</summary>
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            _text = value;
+            if (UIRuntime.NativeReady && Handle != 0)
+                FrameHelper.SetText(Handle, value);
+        }
+    }
+
+    /// <summary>构造多行文本区；原生就绪时按模板创建。</summary>
+    public UITextArea(int parent, string text = "") : base(parent)
+    {
+        MouseFilter = MouseFilter.Stop;
+        Interactive = true;
+        _text = text;
+        if (UIRuntime.NativeReady)
+            Handle = FrameHelper.CreateByTag("TEXTAREA", $"WF_TextArea{ControlId}", parent, UILoader.TextAreaTemplate);
+    }
+}
+
 public class UITexture : UIComponent
 {
     private string _path = "";

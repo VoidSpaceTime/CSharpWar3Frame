@@ -117,6 +117,129 @@ public sealed class HBoxContainer : UIBoxContainer
     }
 }
 
+/// <summary>
+/// 垂直滚动容器。War3 Frame 没有经过验证的裁剪能力，这里采用降级实现：
+/// 只移动子控件，超出可视区的部分不裁剪（需要裁剪时另行探针）。
+/// </summary>
+public sealed class ScrollContainer : UIComponent, ILayout
+{
+    private bool _arranging;
+    private float _scroll;
+    private float _maxScroll;
+
+    /// <summary>每次滚轮移动的比例，屏幕比例。</summary>
+    public float ScrollStep { get; set; } = 0.1f;
+
+    /// <summary>当前滚动偏移（0 为顶部）；写入会触发重新布局。</summary>
+    public float Scroll
+    {
+        get => _scroll;
+        set
+        {
+            var next = Math.Clamp(value, 0f, _maxScroll);
+            if (next == _scroll) return;
+            _scroll = next;
+            InvalidateLayout();
+        }
+    }
+
+    /// <summary>当前内容可滚动的最大偏移。</summary>
+    public float MaxScroll => _maxScroll;
+
+    /// <summary>托管的多行文本区；非空时滚动交给原生 TEXTAREA。</summary>
+    public UITextArea? TextView { get; private set; }
+
+    /// <summary>构造滚动容器。</summary>
+    public ScrollContainer(int parent) : base(parent)
+    {
+        MouseFilter = MouseFilter.Stop;
+        Interactive = true;
+        Wheel += OnWheel;
+    }
+
+    /// <summary>子节点加入后重排。</summary>
+    protected override void OnChildAdded(UIComponent child) => Arrange();
+
+    /// <summary>自身尺寸变化后重排。</summary>
+    protected override void OnSizeChanged() => Arrange();
+
+    /// <summary>子控件尺寸变化后重排。</summary>
+    protected internal override void OnChildGeometryChanged() => Arrange();
+
+    /// <summary>本容器完成批算后重排。</summary>
+    internal override void OnResolved() => Arrange();
+
+    private void OnWheel(UIPointer pointer, int delta)
+    {
+        _ = pointer;
+        Scroll += delta > 0 ? ScrollStep : -ScrollStep;
+    }
+
+    /// <summary>托管一个 WF_TEXTAREA：填充容器矩形，滚动/裁剪由原生帧负责。</summary>
+    public UITextArea AttachTextArea(string text = "")
+    {
+        TextView = new UITextArea(Handle, text);
+        AddChild(TextView);
+        return TextView;
+    }
+
+    /// <summary>测量：子节点最小高度之和。</summary>
+    public UIVec Measure()
+    {
+        var height = 0f;
+        var width = 0f;
+        foreach (var child in Children)
+        {
+            if (child.IsDestroyed) continue;
+            var min = child.LayoutMinSize;
+            height += min.Y;
+            width = MathF.Max(width, min.X);
+        }
+
+        return new UIVec(width, height);
+    }
+
+    /// <summary>按滚动偏移纵向排布子控件；内容超出容器时钳制最大偏移。</summary>
+    public void Arrange()
+    {
+        if (_arranging || !AnchorResolved) return;
+        _arranging = true;
+
+        if (TextView is { IsDestroyed: false } textView)
+        {
+            textView.Size = new UIVec(Anchor.W, Anchor.H);
+            textView.Position = new UIVec(Anchor.X, Anchor.Y);
+            _maxScroll = 0f;
+            _scroll = 0f;
+            _arranging = false;
+            return;
+        }
+
+        var children = new List<UIComponent>();
+        var contentHeight = 0f;
+        foreach (var child in Children)
+        {
+            if (child.IsDestroyed) continue;
+            children.Add(child);
+            contentHeight += child.LayoutMinSize.Y;
+        }
+
+        _maxScroll = MathF.Max(0f, contentHeight - Anchor.H);
+        _scroll = Math.Clamp(_scroll, 0f, _maxScroll);
+
+        var top = Anchor.Y + Anchor.H * 0.5f - _scroll;
+        foreach (var child in children)
+        {
+            var height = child.LayoutMinSize.Y;
+            child.Size = new UIVec(Anchor.W, height);
+            child.Position = new UIVec(Anchor.X, top - height * 0.5f);
+            top -= height;
+        }
+
+        _arranging = false;
+    }
+}
+
 /// <summary>把唯一子控件居中到容器矩形。</summary>
 public sealed class CenterContainer : UIComponent, ILayout
 {
