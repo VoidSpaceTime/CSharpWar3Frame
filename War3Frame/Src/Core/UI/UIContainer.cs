@@ -1,7 +1,7 @@
 namespace War3Frame;
 
-/// <summary>按方向自动排布子控件。子控件坐标由容器计算。</summary>
-public abstract class UIBoxContainer : UIComponent
+/// <summary>按方向自动排布子控件：先测量最小尺寸，再把剩余空间分配给声明扩展的子控件。</summary>
+public abstract class UIBoxContainer : UIComponent, ILayout
 {
     private bool _arranging;
 
@@ -31,26 +31,68 @@ public abstract class UIBoxContainer : UIComponent
     /// <summary>本容器完成批算后重排。</summary>
     internal override void OnResolved() => Arrange();
 
-    /// <summary>按当前尺寸与子控件重算矩形。</summary>
+    /// <summary>测量：主轴为子节点最小尺寸之和加间距，交叉轴取最大。</summary>
+    public UIVec Measure()
+    {
+        var main = 0f;
+        var cross = 0f;
+        var count = 0;
+        foreach (var child in Children)
+        {
+            if (child.IsDestroyed) continue;
+            var min = child.LayoutMinSize;
+            main += Vertical ? min.Y : min.X;
+            cross = MathF.Max(cross, Vertical ? min.X : min.Y);
+            count++;
+        }
+
+        if (count > 1)
+            main += Spacing * (count - 1);
+
+        return Vertical ? new UIVec(cross, main) : new UIVec(main, cross);
+    }
+
+    /// <summary>按当前矩形排布：满足最小尺寸后，把剩余主轴空间均分给扩展项。</summary>
     public void Arrange()
     {
         if (_arranging || !AnchorResolved) return;
         _arranging = true;
-        var cursor = Vertical
-            ? Anchor.Y + Anchor.H * 0.5f
-            : Anchor.X - Anchor.W * 0.5f;
+
+        var children = new List<UIComponent>();
         foreach (var child in Children)
         {
-            if (child.IsDestroyed) continue;
-            var size = Vertical ? child.Anchor.H : child.Anchor.W;
-            if (size <= 0f) continue;
-            var center = Vertical
-                ? cursor - size * 0.5f
-                : cursor + size * 0.5f;
-            child.Position = Vertical
-                ? new UIVec(Anchor.X, center)
-                : new UIVec(center, Anchor.Y);
-            cursor = Vertical ? cursor - size - Spacing : cursor + size + Spacing;
+            if (!child.IsDestroyed)
+                children.Add(child);
+        }
+
+        var needed = 0f;
+        var expandCount = 0;
+        foreach (var child in children)
+        {
+            var min = child.LayoutMinSize;
+            needed += Vertical ? min.Y : min.X;
+            if (Vertical ? child.ExpandHeight : child.ExpandWidth)
+                expandCount++;
+        }
+
+        needed += Spacing * Math.Max(0, children.Count - 1);
+        var available = Vertical ? Anchor.H : Anchor.W;
+        var extra = MathF.Max(0f, available - needed);
+        var share = expandCount > 0 ? extra / expandCount : 0f;
+
+        var cursor = Vertical ? Anchor.Y + Anchor.H * 0.5f : Anchor.X - Anchor.W * 0.5f;
+        foreach (var child in children)
+        {
+            var min = child.LayoutMinSize;
+            var expanded = Vertical ? child.ExpandHeight : child.ExpandWidth;
+            var mainSize = (Vertical ? min.Y : min.X) + (expanded ? share : 0f);
+            var crossSize = Vertical ? Anchor.W : Anchor.H;
+
+            child.Size = Vertical ? new UIVec(crossSize, mainSize) : new UIVec(mainSize, crossSize);
+            var center = Vertical ? cursor - mainSize * 0.5f : cursor + mainSize * 0.5f;
+            child.Position = Vertical ? new UIVec(Anchor.X, center) : new UIVec(center, Anchor.Y);
+
+            cursor = Vertical ? cursor - mainSize - Spacing : cursor + mainSize + Spacing;
         }
 
         _arranging = false;
@@ -76,7 +118,7 @@ public sealed class HBoxContainer : UIBoxContainer
 }
 
 /// <summary>把唯一子控件居中到容器矩形。</summary>
-public sealed class CenterContainer : UIComponent
+public sealed class CenterContainer : UIComponent, ILayout
 {
     private bool _arranging;
 
@@ -96,6 +138,18 @@ public sealed class CenterContainer : UIComponent
     /// <summary>本容器完成批算后重排。</summary>
     internal override void OnResolved() => Arrange();
 
+    /// <summary>测量：取第一个有效子节点的最小尺寸。</summary>
+    public UIVec Measure()
+    {
+        foreach (var child in Children)
+        {
+            if (!child.IsDestroyed)
+                return child.LayoutMinSize;
+        }
+
+        return new UIVec(0f, 0f);
+    }
+
     /// <summary>居中第一个有效子控件。</summary>
     public void Arrange()
     {
@@ -113,7 +167,7 @@ public sealed class CenterContainer : UIComponent
 }
 
 /// <summary>按四边距收缩子控件。</summary>
-public sealed class MarginContainer : UIComponent
+public sealed class MarginContainer : UIComponent, ILayout
 {
     private bool _arranging;
 
@@ -135,6 +189,19 @@ public sealed class MarginContainer : UIComponent
 
     /// <summary>本容器完成批算后重排。</summary>
     internal override void OnResolved() => Arrange();
+
+    /// <summary>测量：第一个有效子节点的最小尺寸加上四边距。</summary>
+    public UIVec Measure()
+    {
+        foreach (var child in Children)
+        {
+            if (child.IsDestroyed) continue;
+            var min = child.LayoutMinSize;
+            return new UIVec(min.X + Margin * 2f, min.Y + Margin * 2f);
+        }
+
+        return new UIVec(Margin * 2f, Margin * 2f);
+    }
 
     /// <summary>把子控件缩进到内矩形。</summary>
     public void Arrange()

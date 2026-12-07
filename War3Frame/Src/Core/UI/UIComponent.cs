@@ -72,6 +72,29 @@ public abstract class UIComponent
         }
     }
 
+    private UIVec _minSize;
+
+    /// <summary>布局最小尺寸，屏幕比例；容器测量时与当前尺寸取大。</summary>
+    public UIVec MinSize
+    {
+        get => _minSize;
+        set
+        {
+            _minSize = value;
+            MarkDirty();
+            Parent?.OnChildGeometryChanged();
+        }
+    }
+
+    /// <summary>在父容器主轴方向占据剩余空间（竖排为高，横排为宽）。</summary>
+    public bool ExpandWidth { get; set; }
+
+    /// <summary>在父容器主轴方向占据剩余空间（竖排为高，横排为宽）。</summary>
+    public bool ExpandHeight { get; set; }
+
+    /// <summary>布局测量使用的尺寸：当前尺寸与最小尺寸取大。</summary>
+    public UIVec LayoutMinSize => new(MathF.Max(Anchor.W, _minSize.X), MathF.Max(Anchor.H, _minSize.Y));
+
     /// <summary>按下。命中胜者收到。</summary>
     public event Action<UIPointer>? Pressed;
 
@@ -171,6 +194,7 @@ public abstract class UIComponent
         child.SetContext(Context);
         child.AnchorDirty = true;
         SyncInteractive();
+        Context.EnqueueLayout(this);
         Context.EnqueueLayoutTree(child);
         OnChildAdded(child);
     }
@@ -350,6 +374,18 @@ public abstract class UIComponent
 /// <summary>
 /// 背景框，用于容器和面板背景。默认吞掉世界点击。
 /// </summary>
+/// <summary>
+/// 容器布局协议：测量阶段返回子节点所需最小尺寸，排布阶段按当前矩形摆放子节点。
+/// </summary>
+public interface ILayout
+{
+    /// <summary>子节点需要的最小尺寸（屏幕比例）。</summary>
+    UIVec Measure();
+
+    /// <summary>按当前锚点矩形排布子节点。</summary>
+    void Arrange();
+}
+
 public class UIFrame : UIComponent
 {
     public UIFrame(int parent, string? texture = null) : base(parent)

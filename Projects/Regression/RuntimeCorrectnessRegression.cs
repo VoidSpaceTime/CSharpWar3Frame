@@ -71,6 +71,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-context-isolation", ContextIsolation));
         tests.Add(new(Group, "UI-context-input-isolation", ContextInputIsolation));
         tests.Add(new(Group, "UI-layout-dirty-flush", LayoutDirtyFlush));
+        tests.Add(new(Group, "UI-layout-min-expand", LayoutMinAndExpand));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1300,6 +1301,33 @@ internal static class RuntimeCorrectnessRegression
             UIHitRegistry.Reset();
             UIInputQueue.Reset();
         }
+    }
+
+    /// <summary>UI：竖排容器先满足最小尺寸，再把剩余高度分配给 Expand 子控件。</summary>
+    private static void LayoutMinAndExpand()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var box = new VBoxContainer(0)
+        {
+            Size = new UIVec(0.2f, 0.4f),
+            Position = new UIVec(0.5f, 0.5f)
+        };
+        var fixedChild = new UIText(0) { MinSize = new UIVec(0.1f, 0.1f) };
+        var growChild = new UIText(0) { MinSize = new UIVec(0.1f, 0.1f), ExpandHeight = true };
+        box.AddChild(fixedChild);
+        box.AddChild(growChild);
+
+        box.FlushLayout();
+
+        Check.Near(fixedChild.Anchor.H, 0.1f, "non-expanding child keeps its minimum height");
+        Check.Near(growChild.Anchor.H, 0.3f, "expanding child receives the remaining height");
+        Check.Near(fixedChild.Anchor.W, 0.2f, "children fill the container cross axis");
+
+        box.FlushLayout();
+        Check.Near(growChild.Anchor.H, 0.3f, "layout is stable across a second flush");
     }
 
     private sealed class HitPanel : UIPanel
