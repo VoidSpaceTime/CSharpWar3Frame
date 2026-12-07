@@ -13,40 +13,55 @@ namespace War3Frame;
 public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
 {
     public float Interval => 0.02f;
-    private readonly List<(Entity entity, EffectNative native)> _toAddNative = new();
+
+    private const EffectDirtyFlags AllDirty = EffectDirtyFlags.Color | EffectDirtyFlags.Scale |
+        EffectDirtyFlags.Speed | EffectDirtyFlags.Visible | EffectDirtyFlags.Alpha |
+        EffectDirtyFlags.TeamColor | EffectDirtyFlags.Transform;
+    private readonly List<Entity> _toCreate = new();
     private readonly List<Entity> _toClearDirty = new();
     private readonly List<Entity> _toClearAnim = new();
     private readonly List<Entity> _toDelete = new();
     private ForEachEntity<EffectBase>? _syncEffect;
+    private ForEachEntity<EffectBase>? _collectEffect;
 
     protected override void OnUpdate()
     {
-        // Friflo 约束：Query 迭代内禁止 AddComponent/RemoveComponent/DeleteEntity。
-        // 原生副作用（YDApi/KKApi/JassApi）仍在循环内执行，ECS 结构变更收集到循环外应用。
-        _toAddNative.Clear();
+        // 阶段 1：先收集缺失原生句柄的视觉实体（不做结构变更）。
+        _toCreate.Clear();
+        Query.ForEachEntity(_collectEffect ??= (ref EffectBase _, Entity entity) =>
+        {
+            if (!entity.HasComponent<EffectNative>())
+                _toCreate.Add(entity);
+        });
+
+        // 阶段 2：循环外创建句柄并立即写回 ECS。
+        // 先写回再同步：即使后续原生调用抛异常，已创建的句柄也不会丢失。
+        foreach (var entity in _toCreate)
+        {
+            if (entity.IsNull || entity.HasComponent<EffectNative>())
+                continue;
+            if (!entity.TryGetComponent<EffectBase>(out var effect))
+                continue;
+
+            var handle = CreateNativeEffect(entity, effect);
+            if (handle.Handle == 0)
+            {
+                _toDelete.Add(entity);
+                continue;
+            }
+
+            entity.AddComponent(new EffectNative { effect = handle });
+            entity.AddComponent(new EffectDirty { flags = AllDirty });
+        }
+
+        // 阶段 3：同步位置、外观与销毁请求。此时所有视觉实体都已有句柄。
         _toClearDirty.Clear();
         _toClearAnim.Clear();
-        _toDelete.Clear();
 
         Query.ForEachEntity(_syncEffect ??= (ref EffectBase effect, Entity entity) =>
         {
-            var needsFullSync = false;
             if (!entity.TryGetComponent<EffectNative>(out var native))
-            {
-                // 首次遇到 EffectBase 时创建原生句柄；创建失败则回收视觉实体，避免用 0 句柄同步。
-                var handle = CreateNativeEffect(entity, effect);
-                if (handle.Handle == 0)
-                {
-                    _toDelete.Add(entity);
-                    return;
-                }
-
-                native = new EffectNative
-                {
-                    effect = handle
-                };
-                needsFullSync = true;
-            }
+                return;
 
             // 更新位置
             if (entity.TryGetComponent<Position>(out var position))
@@ -60,56 +75,27 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
             }
             else native.positionSynced = false;
 
-            if (needsFullSync) _toAddNative.Add((entity, native));
-            else entity.GetComponent<EffectNative>() = native;
+            entity.GetComponent<EffectNative>() = native;
 
-            // 同步外观与变换脏标记：首次创建按全字段同步，否则只处理被标记的字段。
-            EffectDirtyFlags flags;
-            var hasDirty = false;
-            if (needsFullSync)
-            {
-                flags = EffectDirtyFlags.Color | EffectDirtyFlags.Scale | EffectDirtyFlags.Speed |
-                        EffectDirtyFlags.Visible | EffectDirtyFlags.Alpha | EffectDirtyFlags.TeamColor |
-                        EffectDirtyFlags.Transform;
-                hasDirty = true;
-            }
-            else if (entity.TryGetComponent<EffectDirty>(out var dirty))
-            {
-                flags = dirty.flags;
-                hasDirty = true;
-            }
-            else
-            {
-                flags = default;
-            }
-
+            var hasDirty = entity.TryGetComponent<EffectDirty>(out var dirty);
+            var flags = hasDirty ? dirty.flags : default;
             if (hasDirty)
             {
                 if (flags.HasFlag(EffectDirtyFlags.Alpha))
-                {
                     KKApi.DzSetEffectVertexAlpha(native.effect, effect.alpha);
-                }
 
                 if (flags.HasFlag(EffectDirtyFlags.Color))
-                {
                     KKApi.DzSetEffectVertexColor(native.effect,
                         DzApi.DzGetColor(effect.red, effect.green, effect.blue, effect.alpha));
-                }
 
                 if (flags.HasFlag(EffectDirtyFlags.Speed))
-                {
                     YDApi.EXSetEffectSpeed(native.effect, effect.speed);
-                }
 
                 if (flags.HasFlag(EffectDirtyFlags.TeamColor))
-                {
                     KKApi.DzSetEffectTeamColor(native.effect, effect.teamColor);
-                }
 
                 if (flags.HasFlag(EffectDirtyFlags.Visible))
-                {
                     KKApi.DzSetEffectVisible(native.effect, effect.visible);
-                }
 
                 // 同步累积变换
                 if (flags.HasFlag(EffectDirtyFlags.Transform)
@@ -126,10 +112,7 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
                 if ((flags & (EffectDirtyFlags.Scale | EffectDirtyFlags.Transform)) != 0)
                     YDApi.EXSetEffectSize(native.effect, effect.sizeScale);
 
-                if (entity.HasComponent<EffectDirty>())
-                {
-                    _toClearDirty.Add(entity);
-                }
+                _toClearDirty.Add(entity);
             }
 
             // 播放动画
@@ -143,21 +126,13 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
             {
                 // 销毁请求是一次性 native 副作用，执行后删除 ECS 特效实体（删除收集到循环外）。
                 if (destroy.hideFirst)
-                {
                     KKApi.DzSetEffectVisible(native.effect, false);
-                }
 
                 HandleHelper.HandleRemove(native.effect);
                 JassApi.DestroyEffect(native.effect);
                 _toDelete.Add(entity);
             }
         });
-
-        foreach (var (entity, native) in _toAddNative)
-        {
-            if (!entity.IsNull && !entity.HasComponent<EffectNative>())
-                entity.AddComponent(native);
-        }
 
         foreach (var entity in _toClearDirty)
         {
@@ -177,7 +152,6 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
                 entity.DeleteEntity();
         }
     }
-
     private static JEffect CreateNativeEffect(Entity entity, EffectBase effect)
     {
         JEffect handle;
