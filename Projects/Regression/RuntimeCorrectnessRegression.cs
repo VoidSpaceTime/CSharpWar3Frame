@@ -78,6 +78,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-scroll-clamp", ScrollContainerClampsOffset));
         tests.Add(new(Group, "UI-textarea-template", TextAreaTemplateMode));
         tests.Add(new(Group, "UI-style-template-creation", StyleTemplateCreation));
+        tests.Add(new(Group, "N1-native-null-string", NativeRejectsNullString));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1511,6 +1512,22 @@ internal static class RuntimeCorrectnessRegression
         var panel = new UIFrame(0, template: UILoader.PanelTemplate);
         Check.That(text.Handle == 0 && panel.Handle == 0,
             "non-native template creation keeps handles empty");
+    }
+
+    /// <summary>N1：原生调用传 null 字符串参数时给出 ArgumentException，而不是 NRE。</summary>
+    private static void NativeRejectsNullString()
+    {
+        var rejected = false;
+        try
+        {
+            War3.CallNative(1, (string)null!);
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Check.That(rejected, "null native string argument is rejected with ArgumentException");
     }
 
     private sealed class ThemePanel : UIPanel

@@ -288,6 +288,9 @@ namespace War3Frame
                 {
                     for (int i = 0; i < args.Length; i++)
                     {
+                        if (args[i] is null)
+                            throw new ArgumentException($"原生调用第 {i} 个参数为 null", nameof(args));
+
                         switch (args[i])
                         {
                             case int v:
@@ -339,6 +342,9 @@ namespace War3Frame
                 {
                     for (int i = 0; i < args.Length; i++)
                     {
+                        if (args[i] is null)
+                            throw new ArgumentException($"原生调用第 {i} 个参数为 null", nameof(args));
+
                         switch (args[i])
                         {
                             case int v:
