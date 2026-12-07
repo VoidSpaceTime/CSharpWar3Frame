@@ -63,6 +63,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "E2-projectile-model-visual", ProjectileModelCreatesVisual));
         tests.Add(new(Group, "B1-buff-refresh-respects-absorb", BuffRefreshRespectsControlAbsorb));
         tests.Add(new(Group, "I1-consumable-consumed-at-cast", ConsumableItemIsConsumedAtCastCommit));
+        tests.Add(new(Group, "SPATIAL-query-bounds", SpatialQueryBoundsAreBounded));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1002,6 +1003,37 @@ internal static class RuntimeCorrectnessRegression
         root.Update(new UpdateTick(.05f, .1f));
         Check.That(store.Query<ItemDestroyRequest>().Count == 1,
             "non-consumable item is not consumed");
+    }
+
+    /// <summary>SPATIAL：超大/异常半径不会展开成海量格子，非有限与负半径返回空。</summary>
+    private static void SpatialQueryBoundsAreBounded()
+    {
+        var grid = new SpatialGrid(256f);
+        var store = new EntityStore();
+        var near = store.CreateEntity(new Position { x = 0, y = 0 });
+        var mid = store.CreateEntity(new Position { x = 1000, y = 0 });
+        var far = store.CreateEntity(new Position { x = 1_000_000, y = 0 });
+        foreach (var entity in new[] { near, mid, far })
+        {
+            var position = entity.GetComponent<Position>();
+            grid.Insert(entity, position.x, position.y);
+        }
+
+        var results = new List<Entity>();
+        grid.QueryCircle(0, 0, float.PositiveInfinity, results);
+        Check.That(results.Count == 0, "non-finite radius returns empty");
+
+        results.Clear();
+        grid.QueryCircle(0, 0, -1f, results);
+        Check.That(results.Count == 0, "negative radius returns empty");
+
+        results.Clear();
+        grid.QueryCircle(0, 0, 1_000_000_000f, results);
+        Check.That(results.Count == 3, "huge finite radius falls back to bounded scan");
+
+        results.Clear();
+        grid.QueryRect(0, 0, float.NaN, 10f, results);
+        Check.That(results.Count == 0, "non-finite rect bounds return empty");
     }
 
     // ---------------- B tick 中断异常 ----------------

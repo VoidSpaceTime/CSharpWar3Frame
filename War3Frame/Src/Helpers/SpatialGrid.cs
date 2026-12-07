@@ -82,186 +82,248 @@ public class SpatialGrid
 
     #region 查询
 
-    /// <summary>
-    /// 查询圆形区域内的所有 Entity
-    /// </summary>
+    /// <summary>单次查询最多遍历的格子数；超过时改为扫描已占用格子（O(占用数)，避免超大半径失控）。</summary>
+    private const int MaxCellSpan = 4096;
+
+    /// <summary>查询圆形区域内的所有 Entity；非有限或负半径直接返回空。</summary>
     public void QueryCircle(float cx, float cy, float radius, List<Entity> results)
     {
-        float radiusSq = radius * radius;
+        if (!float.IsFinite(cx) || !float.IsFinite(cy) || !float.IsFinite(radius) || radius < 0f)
+            return;
 
-        // 计算圆覆盖的格子范围
-        int minCellX = (int)MathF.Floor((cx - radius) * _invCellSize);
-        int maxCellX = (int)MathF.Floor((cx + radius) * _invCellSize);
-        int minCellY = (int)MathF.Floor((cy - radius) * _invCellSize);
-        int maxCellY = (int)MathF.Floor((cy + radius) * _invCellSize);
+        if (!TryCellBounds(cx - radius, cy - radius, cx + radius, cy + radius,
+                out var minCellX, out var maxCellX, out var minCellY, out var maxCellY))
+            return;
 
-        // 遍历覆盖的格子
-        for (int gx = minCellX; gx <= maxCellX; gx++)
-        {
-            for (int gy = minCellY; gy <= maxCellY; gy++)
-            {
-                long key = PackKey(gx, gy);
-                if (!_cells.TryGetValue(key, out var list)) continue;
-
-                foreach (var entity in list)
-                {
-                    if (entity.IsNull) continue;
-                    if (!entity.TryGetComponent<Position>(out var pos)) continue;
-
-                    float dx = pos.x - cx;
-                    float dy = pos.y - cy;
-                    if (dx * dx + dy * dy <= radiusSq)
-                    {
-                        results.Add(entity);
-                    }
-                }
-            }
-        }
+        QueryCells(minCellX, maxCellX, minCellY, maxCellY, results,
+            new CircleMatch { cx = cx, cy = cy, radiusSq = radius * radius });
     }
 
-    /// <summary>
-    /// 查询矩形区域内的所有 Entity
-    /// </summary>
+    /// <summary>查询矩形区域内的所有 Entity；非有限或负半宽/半高直接返回空。</summary>
     public void QueryRect(float x, float y, float halfW, float halfH, List<Entity> results)
     {
-        float minX = x - halfW, maxX = x + halfW;
-        float minY = y - halfH, maxY = y + halfH;
+        if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(halfW) || !float.IsFinite(halfH)
+            || halfW < 0f || halfH < 0f)
+            return;
 
-        int minCellX = (int)MathF.Floor(minX * _invCellSize);
-        int maxCellX = (int)MathF.Floor(maxX * _invCellSize);
-        int minCellY = (int)MathF.Floor(minY * _invCellSize);
-        int maxCellY = (int)MathF.Floor(maxY * _invCellSize);
+        var minX = x - halfW;
+        var maxX = x + halfW;
+        var minY = y - halfH;
+        var maxY = y + halfH;
 
-        for (int gx = minCellX; gx <= maxCellX; gx++)
-        {
-            for (int gy = minCellY; gy <= maxCellY; gy++)
-            {
-                long key = PackKey(gx, gy);
-                if (!_cells.TryGetValue(key, out var list)) continue;
+        if (!TryCellBounds(minX, minY, maxX, maxY,
+                out var minCellX, out var maxCellX, out var minCellY, out var maxCellY))
+            return;
 
-                foreach (var entity in list)
-                {
-                    if (entity.IsNull) continue;
-                    if (!entity.TryGetComponent<Position>(out var pos)) continue;
-
-                    if (pos.x >= minX && pos.x <= maxX &&
-                        pos.y >= minY && pos.y <= maxY)
-                    {
-                        results.Add(entity);
-                    }
-                }
-            }
-        }
+        QueryCells(minCellX, maxCellX, minCellY, maxCellY, results,
+            new RectMatch { minX = minX, maxX = maxX, minY = minY, maxY = maxY });
     }
 
-    /// <summary>
-    /// 查询线段范围内的所有 Entity（线宽 = width）
-    /// 用于线性弹道沿途碰撞检测
-    /// </summary>
+    /// <summary>查询线段范围内的所有 Entity（线宽 = width）；非有限或负宽度直接返回空。</summary>
     public void QueryLine(float startX, float startY, float endX, float endY,
         float width, List<Entity> results)
     {
-        float halfW = width * 0.5f;
+        if (!float.IsFinite(startX) || !float.IsFinite(startY) || !float.IsFinite(endX)
+            || !float.IsFinite(endY) || !float.IsFinite(width) || width < 0f)
+            return;
 
-        // 计算线段的 AABB 包围盒
-        float minX = MathF.Min(startX, endX) - halfW;
-        float maxX = MathF.Max(startX, endX) + halfW;
-        float minY = MathF.Min(startY, endY) - halfW;
-        float maxY = MathF.Max(startY, endY) + halfW;
+        var halfW = width * 0.5f;
+        var minX = MathF.Min(startX, endX) - halfW;
+        var maxX = MathF.Max(startX, endX) + halfW;
+        var minY = MathF.Min(startY, endY) - halfW;
+        var maxY = MathF.Max(startY, endY) + halfW;
 
-        // 线段方向
-        float dx = endX - startX;
-        float dy = endY - startY;
-        float lenSq = dx * dx + dy * dy;
+        if (!TryCellBounds(minX, minY, maxX, maxY,
+                out var minCellX, out var maxCellX, out var minCellY, out var maxCellY))
+            return;
 
-        int minCellX = (int)MathF.Floor(minX * _invCellSize);
-        int maxCellX = (int)MathF.Floor(maxX * _invCellSize);
-        int minCellY = (int)MathF.Floor(minY * _invCellSize);
-        int maxCellY = (int)MathF.Floor(maxY * _invCellSize);
+        var dx = endX - startX;
+        var dy = endY - startY;
 
-        float halfWSq = halfW * halfW;
-
-        for (int gx = minCellX; gx <= maxCellX; gx++)
-        {
-            for (int gy = minCellY; gy <= maxCellY; gy++)
+        QueryCells(minCellX, maxCellX, minCellY, maxCellY, results,
+            new LineMatch
             {
-                long key = PackKey(gx, gy);
-                if (!_cells.TryGetValue(key, out var list)) continue;
-
-                foreach (var entity in list)
-                {
-                    if (entity.IsNull) continue;
-                    if (!entity.TryGetComponent<Position>(out var pos)) continue;
-
-                    // 点到线段的距离平方
-                    float distSq = PointToSegmentDistSq(
-                        pos.x, pos.y, startX, startY, dx, dy, lenSq);
-
-                    if (distSq <= halfWSq)
-                    {
-                        results.Add(entity);
-                    }
-                }
-            }
-        }
+                startX = startX,
+                startY = startY,
+                dx = dx,
+                dy = dy,
+                lenSq = dx * dx + dy * dy,
+                halfWSq = halfW * halfW
+            });
     }
 
-    /// <summary>
-    /// 查询扇形区域内的所有 Entity
-    /// </summary>
-    /// <param name="cx">扇形顶点 X</param>
-    /// <param name="cy">扇形顶点 Y</param>
-    /// <param name="dirX">朝向 X（归一化）</param>
-    /// <param name="dirY">朝向 Y（归一化）</param>
-    /// <param name="radius">扇形半径</param>
-    /// <param name="halfAngle">半角（弧度）。例如 60° 扇形，传入 π/6</param>
+    /// <summary>查询扇形区域内的所有 Entity；非有限或负半径直接返回空。</summary>
     public void QueryCone(float cx, float cy, float dirX, float dirY,
         float radius, float halfAngle, List<Entity> results)
     {
-        float radiusSq = radius * radius;
-        float cosHalfAngle = MathF.Cos(halfAngle);
+        if (!float.IsFinite(cx) || !float.IsFinite(cy) || !float.IsFinite(dirX) || !float.IsFinite(dirY)
+            || !float.IsFinite(radius) || !float.IsFinite(halfAngle) || radius < 0f)
+            return;
 
-        // 用圆形包围盒粗筛
-        int minCellX = (int)MathF.Floor((cx - radius) * _invCellSize);
-        int maxCellX = (int)MathF.Floor((cx + radius) * _invCellSize);
-        int minCellY = (int)MathF.Floor((cy - radius) * _invCellSize);
-        int maxCellY = (int)MathF.Floor((cy + radius) * _invCellSize);
+        if (!TryCellBounds(cx - radius, cy - radius, cx + radius, cy + radius,
+                out var minCellX, out var maxCellX, out var minCellY, out var maxCellY))
+            return;
 
-        for (int gx = minCellX; gx <= maxCellX; gx++)
-        {
-            for (int gy = minCellY; gy <= maxCellY; gy++)
+        QueryCells(minCellX, maxCellX, minCellY, maxCellY, results,
+            new ConeMatch
             {
-                long key = PackKey(gx, gy);
-                if (!_cells.TryGetValue(key, out var list)) continue;
+                cx = cx,
+                cy = cy,
+                dirX = dirX,
+                dirY = dirY,
+                radiusSq = radius * radius,
+                cosHalfAngle = MathF.Cos(halfAngle)
+            });
+    }
+
+    /// <summary>
+    /// 遍历格子并收集命中实体。半径/矩形跨度超过 <see cref="MaxCellSpan"/> 时改为扫描已占用格子，
+    /// 保证超大或异常输入下的开销上界是 O(占用格子数) 而不是 O(格子跨度)。
+    /// </summary>
+    private void QueryCells<T>(int minCellX, int maxCellX, int minCellY, int maxCellY,
+        List<Entity> results, T match) where T : struct, ICellMatch
+    {
+        if (RangeTooLarge(minCellX, maxCellX, minCellY, maxCellY))
+        {
+            foreach (var (_, list) in _cells)
+            {
+                foreach (var entity in list)
+                {
+                    if (entity.IsNull || !entity.TryGetComponent<Position>(out var position))
+                        continue;
+
+                    if (match.Match(in position))
+                        results.Add(entity);
+                }
+            }
+
+            return;
+        }
+
+        for (var gx = minCellX; gx <= maxCellX; gx++)
+        {
+            for (var gy = minCellY; gy <= maxCellY; gy++)
+            {
+                if (!_cells.TryGetValue(PackKey(gx, gy), out var list))
+                    continue;
 
                 foreach (var entity in list)
                 {
-                    if (entity.IsNull) continue;
-                    if (!entity.TryGetComponent<Position>(out var pos)) continue;
+                    if (entity.IsNull || !entity.TryGetComponent<Position>(out var position))
+                        continue;
 
-                    float dx = pos.x - cx;
-                    float dy = pos.y - cy;
-                    float distSq = dx * dx + dy * dy;
-
-                    // 1. 距离检查
-                    if (distSq > radiusSq) continue;
-                    if (distSq < 0.001f) { results.Add(entity); continue; } // 重叠
-
-                    // 2. 角度检查（用点积代替 atan2，更快）
-                    float invDist = 1f / MathF.Sqrt(distSq);
-                    float dot = (dx * invDist) * dirX + (dy * invDist) * dirY;
-
-                    if (dot >= cosHalfAngle)
-                    {
+                    if (match.Match(in position))
                         results.Add(entity);
-                    }
                 }
             }
         }
     }
 
-    #endregion
+    private interface ICellMatch
+    {
+        bool Match(in Position position);
+    }
 
+    private struct CircleMatch : ICellMatch
+    {
+        public float cx;
+        public float cy;
+        public float radiusSq;
+
+        public bool Match(in Position position)
+        {
+            var dx = position.x - cx;
+            var dy = position.y - cy;
+            return dx * dx + dy * dy <= radiusSq;
+        }
+    }
+
+    private struct RectMatch : ICellMatch
+    {
+        public float minX;
+        public float maxX;
+        public float minY;
+        public float maxY;
+
+        public bool Match(in Position position)
+            => position.x >= minX && position.x <= maxX
+               && position.y >= minY && position.y <= maxY;
+    }
+
+    private struct LineMatch : ICellMatch
+    {
+        public float startX;
+        public float startY;
+        public float dx;
+        public float dy;
+        public float lenSq;
+        public float halfWSq;
+
+        public bool Match(in Position position)
+            => PointToSegmentDistSq(position.x, position.y, startX, startY, dx, dy, lenSq) <= halfWSq;
+    }
+
+    private struct ConeMatch : ICellMatch
+    {
+        public float cx;
+        public float cy;
+        public float dirX;
+        public float dirY;
+        public float radiusSq;
+        public float cosHalfAngle;
+
+        public bool Match(in Position position)
+        {
+            var dx = position.x - cx;
+            var dy = position.y - cy;
+            var distSq = dx * dx + dy * dy;
+
+            if (distSq > radiusSq)
+                return false;
+
+            if (distSq < 0.001f)
+                return true;
+
+            var invDist = 1f / MathF.Sqrt(distSq);
+            var dot = (dx * invDist) * dirX + (dy * invDist) * dirY;
+            return dot >= cosHalfAngle;
+        }
+    }
+
+    /// <summary>把浮点包围盒转换为格子范围；任一输入非有限时返回 false。</summary>
+    private bool TryCellBounds(float minX, float minY, float maxX, float maxY,
+        out int minCellX, out int maxCellX, out int minCellY, out int maxCellY)
+    {
+        minCellX = maxCellX = minCellY = maxCellY = 0;
+        if (!float.IsFinite(minX) || !float.IsFinite(minY) || !float.IsFinite(maxX) || !float.IsFinite(maxY))
+            return false;
+
+        minCellX = ToCell(minX);
+        maxCellX = ToCell(maxX);
+        minCellY = ToCell(minY);
+        maxCellY = ToCell(maxY);
+        return true;
+    }
+
+    private int ToCell(float value)
+    {
+        var scaled = MathF.Floor(value * _invCellSize);
+        if (scaled <= int.MinValue) return int.MinValue;
+        if (scaled >= int.MaxValue) return int.MaxValue;
+        return (int)scaled;
+    }
+
+    private static bool RangeTooLarge(int minCellX, int maxCellX, int minCellY, int maxCellY)
+    {
+        long spanX = (long)maxCellX - minCellX + 1;
+        long spanY = (long)maxCellY - minCellY + 1;
+        if (spanX <= 0 || spanY <= 0)
+            return false;
+
+        return spanX > MaxCellSpan || spanY > MaxCellSpan || spanX * spanY > MaxCellSpan;
+    }
+
+    #endregion
     #region 辅助方法
 
     /// <summary>将世界坐标转换为格子 Key</summary>
