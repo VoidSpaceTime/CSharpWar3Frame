@@ -14,6 +14,22 @@ public abstract class UIComponent
     /// <summary>本控件所属 UI 上下文；AddChild 时从父节点继承。</summary>
     internal UIContext Context { get; private set; } = UIContext.Default;
 
+    /// <summary>是否持有焦点（鼠标焦点；键盘导航未启用）。</summary>
+    public bool Focused { get; private set; }
+
+    /// <summary>焦点变化回调：参数为控件与新状态。</summary>
+    public event Action<UIComponent, bool>? FocusChanged;
+
+    /// <summary>写入焦点状态并触发回调。</summary>
+    internal void SetFocused(bool focused)
+    {
+        if (Focused == focused)
+            return;
+
+        Focused = focused;
+        FocusChanged?.Invoke(this, focused);
+    }
+
     /// <summary>把上下文写入自身与整棵子树；切换上下文时从旧命中集移除。</summary>
     internal void SetContext(UIContext context)
     {
@@ -21,8 +37,14 @@ public abstract class UIComponent
             Context.RemoveHit(this);
 
         Context = context;
+        OnThemeApplied(context.Theme);
         foreach (var child in _children)
             child.SetContext(context);
+    }
+
+    /// <summary>上下文主题应用到本控件；默认无操作，样式类控件按需覆盖。</summary>
+    internal virtual void OnThemeApplied(UITheme theme)
+    {
     }
 
     /// <summary>War3 Frame 句柄。逻辑测试中为 0。</summary>
@@ -292,6 +314,9 @@ public abstract class UIComponent
     public void Destroy()
     {
         if (IsDestroyed) return;
+        if (ReferenceEquals(Context.Focused, this))
+            Context.Focus(null);
+
         IsDestroyed = true;
         UIInput.NotifyDestroyed(this);
         for (var i = _children.Count - 1; i >= 0; i--)
@@ -424,6 +449,14 @@ internal sealed class UIRootFrame : UIFrame
 public class UIText : UIComponent
 {
     private string _text = "";
+    private bool _colorOverridden;
+    private bool _fontOverridden;
+
+    /// <summary>最近一次应用的文字颜色；主题与显式设置都会更新。</summary>
+    public (int A, int R, int G, int B) Color { get; private set; } = (255, 255, 255, 255);
+
+    /// <summary>最近一次应用的字体；未设置时文件为空。</summary>
+    public (string? File, float Height) FontStyle { get; private set; }
 
     public string Text
     {
@@ -445,16 +478,39 @@ public class UIText : UIComponent
             Handle = FrameHelper.CreateText(parent, text);
     }
 
-    /// <summary>设置文字颜色 (0-255)。</summary>
+    /// <summary>设置文字颜色 (0-255)；之后主题不再覆盖该控件颜色。</summary>
     public void SetColor(int a, int r, int g, int b)
     {
+        _colorOverridden = true;
+        ApplyColor(a, r, g, b);
+    }
+
+    /// <summary>设置字体；之后主题不再覆盖该控件字体。</summary>
+    public void SetFont(string fontFile, float height)
+    {
+        _fontOverridden = true;
+        ApplyFont(fontFile, height);
+    }
+
+    internal override void OnThemeApplied(UITheme theme)
+    {
+        if (!_colorOverridden)
+            ApplyColor(theme.TextAlpha, theme.TextRed, theme.TextGreen, theme.TextBlue);
+
+        if (!_fontOverridden && !string.IsNullOrEmpty(theme.FontFile))
+            ApplyFont(theme.FontFile!, theme.FontHeight);
+    }
+
+    private void ApplyColor(int a, int r, int g, int b)
+    {
+        Color = (a, r, g, b);
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.SetTextColor(Handle, a, r, g, b);
     }
 
-    /// <summary>设置字体。</summary>
-    public void SetFont(string fontFile, float height)
+    private void ApplyFont(string fontFile, float height)
     {
+        FontStyle = (fontFile, height);
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.SetFont(Handle, fontFile, height);
     }

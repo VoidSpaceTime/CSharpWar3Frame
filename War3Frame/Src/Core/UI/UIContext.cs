@@ -16,6 +16,40 @@ public sealed class UIContext
     /// <summary>本上下文的根容器（由 UIKit.Build 写入）。</summary>
     public UIComponent? Root { get; internal set; }
 
+    /// <summary>本上下文的 UI 主题；控件挂入上下文时应用。</summary>
+    public UITheme Theme { get; set; } = UITheme.Default;
+
+    /// <summary>当前获得焦点的控件（鼠标焦点；键盘导航仍 opt-in）。</summary>
+    public UIComponent? Focused { get; private set; }
+
+    /// <summary>切换焦点；同一控件重复调用无副作用。</summary>
+    public void Focus(UIComponent? control)
+    {
+        if (ReferenceEquals(Focused, control))
+            return;
+
+        if (Focused is { IsDestroyed: false } previous)
+            previous.SetFocused(false);
+
+        Focused = control;
+        control?.SetFocused(true);
+    }
+
+    /// <summary>按原生 Frame 句柄查找可聚焦控件（只看命中表）。</summary>
+    internal UIComponent? FindByHandle(int handle)
+    {
+        if (handle == 0)
+            return null;
+
+        foreach (var control in _hits.Values)
+        {
+            if (control.Handle == handle)
+                return control;
+        }
+
+        return null;
+    }
+
     /// <summary>当前捕获指针的控件。</summary>
     public UIComponent? Capture { get; internal set; }
 

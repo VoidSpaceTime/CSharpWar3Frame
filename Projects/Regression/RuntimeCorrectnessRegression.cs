@@ -73,6 +73,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-layout-dirty-flush", LayoutDirtyFlush));
         tests.Add(new(Group, "UI-layout-min-expand", LayoutMinAndExpand));
         tests.Add(new(Group, "UI-adaptive-scale", AdaptiveScaleUsesClientSize));
+        tests.Add(new(Group, "UI-theme-text", ThemeAppliesTextStyle));
+        tests.Add(new(Group, "UI-focus-context", FocusIsPerContext));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1351,6 +1353,114 @@ internal static class RuntimeCorrectnessRegression
         finally
         {
             UIAdaptive.SetClientSize(originalWidth, originalHeight);
+        }
+    }
+
+    /// <summary>UI：主题颜色在挂入上下文时应用；控件显式设置后不被覆盖。</summary>
+    private static void ThemeAppliesTextStyle()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var context = new UIContext
+        {
+            Theme = new UITheme { TextAlpha = 255, TextRed = 10, TextGreen = 20, TextBlue = 30 }
+        };
+        var kit = new UIKit(context);
+        try
+        {
+            kit.Add(new ThemePanel("themed", overrideColor: false));
+            kit.Add(new ThemePanel("override", overrideColor: true));
+            kit.Build();
+
+            var themed = kit.Get<ThemePanel>("themed")!;
+            var overridden = kit.Get<ThemePanel>("override")!;
+
+            Check.That(themed.Text.Color == (255, 10, 20, 30),
+                "theme color is applied when the control joins the context");
+            Check.That(overridden.Text.Color == (1, 2, 3, 4),
+                "explicit color is not overwritten by the theme");
+        }
+        finally
+        {
+            kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：焦点按上下文切换，销毁持有焦点的控件会清空焦点。</summary>
+    private static void FocusIsPerContext()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var context = new UIContext();
+        var kit = new UIKit(context);
+        try
+        {
+            kit.Add(new HitPanel("a", 0.2f));
+            kit.Add(new HitPanel("b", 0.8f));
+            kit.Build();
+            kit.Show("a");
+            kit.Show("b");
+
+            var panelA = kit.Get<HitPanel>("a")!;
+            var panelB = kit.Get<HitPanel>("b")!;
+            var changes = 0;
+            panelA.Button.FocusChanged += (_, _) => changes++;
+
+            context.Focus(panelA.Button);
+            Check.That(panelA.Button.Focused, "context focus applies to the requested control");
+            Check.That(changes == 1, "focus change raises exactly one event");
+
+            context.Focus(panelB.Button);
+            Check.That(!panelA.Button.Focused && panelB.Button.Focused,
+                "focus moves between controls in the same context");
+            Check.That(changes == 2, "losing focus raises an event");
+
+            context.Focus(panelA.Button);
+            panelA.Button.Destroy();
+            Check.That(context.Focused == null && !panelA.Button.Focused,
+                "destroying the focused control clears context focus");
+            Check.That(UIContext.Default.Focused == null,
+                "default context focus is untouched");
+        }
+        finally
+        {
+            kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    private sealed class ThemePanel : UIPanel
+    {
+        private readonly bool _overrideColor;
+
+        public ThemePanel(string name, bool overrideColor) : base(name) => _overrideColor = overrideColor;
+
+        public UIText Text { get; private set; } = null!;
+
+        protected override void OnCreate(int parentFrame)
+        {
+            Root = new UIFrame(parentFrame)
+            {
+                Size = new UIVec(0.2f, 0.1f),
+                Position = new UIVec(0.5f, 0.5f)
+            };
+            Text = new UIText(Root.Handle, "x") { MinSize = new UIVec(0.1f, 0.05f) };
+            if (_overrideColor)
+                Text.SetColor(1, 2, 3, 4);
+            Root.AddChild(Text);
+        }
+
+        public override void Refresh()
+        {
         }
     }
 

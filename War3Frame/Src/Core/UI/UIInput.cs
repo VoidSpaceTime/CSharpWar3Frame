@@ -105,6 +105,7 @@ public static class UIInput
 
         var batch = UIInputQueue.Drain();
         if (batch.Count == 0) return;
+        PollFocus();
         var local = LocalPlayerIndex();
         foreach (var input in batch)
         {
@@ -123,6 +124,21 @@ public static class UIInput
             _root.FlushLayout();
             Dispatch(input, time);
         }
+    }
+
+    /// <summary>读取原生鼠标焦点并同步到默认上下文；非原生环境为空操作。</summary>
+    public static void PollFocus()
+    {
+        PollFocus(UIContext.Default);
+    }
+
+    /// <summary>读取原生鼠标焦点并同步到指定上下文。</summary>
+    public static void PollFocus(UIContext context)
+    {
+        if (!UIRuntime.NativeReady || context is null)
+            return;
+
+        context.Focus(context.FindByHandle(DzApi.DzGetMouseFocus()));
     }
 
     /// <summary>测试隔离。</summary>
