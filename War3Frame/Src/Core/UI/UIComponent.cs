@@ -253,6 +253,7 @@ public abstract class UIComponent
     {
         if (IsDestroyed) return;
         IsDestroyed = true;
+        UIInput.NotifyDestroyed(this);
         for (var i = _children.Count - 1; i >= 0; i--)
             _children[i].Destroy();
         _children.Clear();
@@ -346,6 +347,20 @@ public class UIFrame : UIComponent
     {
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.SetTexture(Handle, path);
+    }
+}
+
+/// <summary>
+/// 层级容器根：只负责树结构与原生父子顺序，不参与命中、不吞世界点击。
+/// </summary>
+internal sealed class UIRootFrame : UIFrame
+{
+    public UIRootFrame(int parent, string? texture = null) : base(parent, texture)
+    {
+        MouseFilter = MouseFilter.Ignore;
+        Interactive = false;
+        Size = new UIVec(1f, 1f);
+        Position = new UIVec(0.5f, 0.5f);
     }
 }
 

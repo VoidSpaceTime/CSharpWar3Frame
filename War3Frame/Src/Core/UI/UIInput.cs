@@ -136,6 +136,24 @@ public static class UIInput
         _lastPressedTime = float.NegativeInfinity;
     }
 
+    /// <summary>
+    /// 控件销毁时清理悬空引用：捕获、悬停与双击候选都不应继续指向已销毁控件。
+    /// </summary>
+    internal static void NotifyDestroyed(UIComponent control)
+    {
+        if (ReferenceEquals(_capture, control))
+            _capture = null;
+
+        if (ReferenceEquals(_hover, control))
+            _hover = null;
+
+        if (ReferenceEquals(_lastPressed, control))
+        {
+            _lastPressed = null;
+            _lastPressedTime = float.NegativeInfinity;
+        }
+    }
+
     private static void Dispatch(UIRawInput input, float time)
     {
         var hit = UILayout.Hit(_root!, input.X, input.Y, _capture);

@@ -58,6 +58,8 @@ public static class UILayout
         var swallowed = false;
         foreach (var control in UIHitRegistry.Visible)
         {
+            if (control.MouseFilter == MouseFilter.Ignore)
+                continue; // Ignore 不参与命中派发
             if (!InTree(control, root) || !control.Anchor.Contains(x, y))
                 continue;
             if (winner == null || CompareZ(control, winner) > 0)
