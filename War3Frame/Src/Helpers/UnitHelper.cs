@@ -353,12 +353,11 @@ public static class UnitHelper
 
     /// <summary>
     /// 执行单位的 ECS 终态收尾（非死亡清理，不广播 UnitDiedEvent）。
-    /// 包括移除计时标记、光环、物品（安全解绑 + 回收）、技能、属性并删除实体。
+    /// 包括移除光环、物品（安全解绑 + 回收）、技能、属性并删除实体。
     /// </summary>
     public static void CleanupFinalizeEntityDispose(Entity entity)
     {
         // ECS 终态清理顺序：先移除外围状态，再回收附属实体（光环/物品/技能/属性），最后删除单位本体。
-        entity.RemoveTag<TimerExpired>();
         AuraHelper.RemoveAllAuras(entity);
         DetachAndRecycleItems(entity);
         AbilitySlotHelper.RemoveAllAbilities(entity);

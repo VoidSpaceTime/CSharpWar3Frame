@@ -55,7 +55,9 @@ public enum TimerTaskKind
 }
 
 /// <summary>
-/// 通用计时任务组件
+/// 通用计时任务组件。
+/// 每个实体只有这一个计时槽：同一实体需要并行计时时，应把其中一个计时放到独立计时实体上，
+/// 并以 <see cref="owner"/> 指回目标实体（现有单位流程为单计时，不冲突）。
 /// </summary>
 public struct TimerTask : IComponent
 {
@@ -76,8 +78,3 @@ public struct TimerTask : IComponent
     /// <summary>最大触发次数。0 表示不限制。</summary>
     public int maxTriggerCount;
 }
-
-/// <summary>
-/// 计时任务过期标记
-/// </summary>
-public struct TimerExpired : ITag;

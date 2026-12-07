@@ -70,7 +70,7 @@ public static class QueryStructuralSafetyScenario
         Require(unit.GetComponent<UnitLifeState>().lifePhase == UnitLifecyclePhase.Corpse, "lifecycle/deathToCorpse");
     }
 
-    /// <summary>TimerTaskSystem：Once 到期打 TimerExpired 并移除 TimerTask（旧实现循环内结构变更会抛）。</summary>
+    /// <summary>TimerTaskSystem：Once 到期后移除 TimerTask（旧实现循环内结构变更会抛）。</summary>
     private static void CheckTimerTaskExpiry()
     {
         var store = new EntityStore();
@@ -92,7 +92,6 @@ public static class QueryStructuralSafetyScenario
 
         root.Update(new UpdateTick(1.0f, 0f));
 
-        Require(timer.Tags.Has<TimerExpired>(), "timer/expired");
         Require(timer.Tags.Has<BuffExpired>(), "timer/buffExpired");
         Require(!timer.HasComponent<TimerTask>(), "timer/removed");
     }

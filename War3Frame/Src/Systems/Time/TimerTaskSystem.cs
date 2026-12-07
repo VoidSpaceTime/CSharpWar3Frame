@@ -19,7 +19,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
     {
         // Friflo 禁止在 Query 迭代内增删组件/Tag（结构变更）：先收集，循环外统一应用。
         var toDelete = new List<Entity>();
-        var toMarkExpired = new List<Entity>();
         var toMarkBuffExpired = new List<Entity>();
         var toRemoveTimer = new List<Entity>();
         var ownerStateUpdates = new List<(Entity owner, UnitLifeState state)>();
@@ -46,7 +45,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
             }
 
             timer.triggerCount++;
-            toMarkExpired.Add(entity);
 
             switch (timer.kind)
             {
@@ -91,12 +89,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
                 entity.DeleteEntity();
         }
 
-        foreach (var entity in toMarkExpired)
-        {
-            if (!entity.IsNull)
-                entity.AddTag<TimerExpired>();
-        }
-
         foreach (var entity in toMarkBuffExpired)
         {
             if (!entity.IsNull)
@@ -126,8 +118,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
 
             // 复活回满与显示由 Native 层消费该请求执行；这里只写意图。
             owner.AddComponent(new UnitRebornNativeRequest { show = true });
-            // 存活单位不应保留计时过期标记（CorpseCleanup 路径由终态清理移除，复活路径需在此清理）。
-            owner.RemoveTag<TimerExpired>();
         }
 
         foreach (var entity in toRemoveTimer)
