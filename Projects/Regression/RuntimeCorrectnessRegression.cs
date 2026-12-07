@@ -1290,6 +1290,8 @@ internal static class RuntimeCorrectnessRegression
             context.Root!.FlushLayout();
             Check.That(context.LayoutResolveCount == count + 1,
                 "a geometry change triggers exactly one resolve");
+            Check.That(context.LastLayoutResolveNodes == 1,
+                "only the changed node is processed");
         }
         finally
         {

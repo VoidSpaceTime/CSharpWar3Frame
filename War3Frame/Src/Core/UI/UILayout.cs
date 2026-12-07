@@ -26,32 +26,48 @@ public readonly struct UIPointSpec
 /// </summary>
 public static class UILayout
 {
-    private static readonly List<UIComponent> _order = [];
-    private static readonly HashSet<UIComponent> _seen = [];
-
-    /// <summary>按深度一次结算脏控件及其 LowNodes 闭包。</summary>
+    /// <summary>按深度结算队列中的脏控件；队列为空时立即返回。</summary>
     public static void ResolveDirty(UIComponent root)
     {
         if (root.IsDestroyed) return;
         var context = root.Context;
         if (!context.LayoutDirty) return;
 
-        context.ClearLayoutDirty();
+        var nodes = context.TakeLayoutQueue();
         context.LayoutResolveCount++;
-        _order.Clear();
-        _seen.Clear();
-        Collect(root, 0);
-        _order.Sort(static (a, b) => a.Depth != b.Depth ? a.Depth.CompareTo(b.Depth) : a.ControlId.CompareTo(b.ControlId));
-        foreach (var control in _order)
-            ResolveOne(control);
+        context.LastLayoutResolveNodes = nodes.Count;
+
+        var ordered = new List<(UIComponent Node, int Depth)>(nodes.Count);
+        foreach (var node in nodes)
+            ordered.Add((node, DepthOf(node)));
+
+        ordered.Sort(static (a, b) => a.Depth != b.Depth
+            ? a.Depth.CompareTo(b.Depth)
+            : a.Node.ControlId.CompareTo(b.Node.ControlId));
+
+        foreach (var (node, _) in ordered)
+        {
+            if (!node.IsDestroyed)
+                ResolveOne(node);
+        }
+
+        context.ClearLayoutDirty();
     }
 
-    /// <summary>窗口尺寸变化后全量重算，不在回调里改树。</summary>
+    /// <summary>窗口尺寸变化后整树标脏并入队，不在回调里改树。</summary>
     public static void MarkResize(UIComponent root)
     {
         if (root.IsDestroyed) return;
-        root.Context.MarkLayoutDirty();
         MarkTree(root);
+        root.Context.EnqueueLayoutTree(root);
+    }
+
+    private static int DepthOf(UIComponent control)
+    {
+        var depth = 0;
+        for (var node = control.Parent; node != null; node = node.Parent)
+            depth++;
+        return depth;
     }
 
     /// <summary>计算命中。capture 优先；否则 CompareZ 取唯一胜者。任一已注册 Stop 命中即吞世界点击。</summary>
@@ -105,33 +121,6 @@ public static class UILayout
             _ => (0f, 0f)
         };
         return (anchor.X + nx * anchor.W * 0.5f, anchor.Y + ny * anchor.H * 0.5f);
-    }
-
-    private static void Collect(UIComponent control, int depth)
-    {
-        control.Depth = depth;
-        if (control.AnchorDirty && _seen.Add(control))
-            _order.Add(control);
-        if (!control.AnchorDirty && control.LowNodes.Count == 0)
-        {
-            foreach (var child in control.Children)
-                Collect(child, depth + 1);
-            return;
-        }
-
-        foreach (var child in control.Children)
-            Collect(child, depth + 1);
-        foreach (var dependent in control.LowNodes)
-            CollectClosure(dependent);
-    }
-
-    private static void CollectClosure(UIComponent control)
-    {
-        if (!_seen.Add(control)) return;
-        _order.Add(control);
-        control.AnchorDirty = true;
-        foreach (var dependent in control.LowNodes)
-            CollectClosure(dependent);
     }
 
     private static void ResolveOne(UIComponent control)

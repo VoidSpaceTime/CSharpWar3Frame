@@ -171,7 +171,7 @@ public abstract class UIComponent
         child.SetContext(Context);
         child.AnchorDirty = true;
         SyncInteractive();
-        Context.MarkLayoutDirty();
+        Context.EnqueueLayoutTree(child);
         OnChildAdded(child);
     }
 
@@ -276,7 +276,7 @@ public abstract class UIComponent
         DetachPoint();
         _lowNodes.Clear();
         Context.RemoveHit(this);
-        Context.MarkLayoutDirty();
+        Context.EnqueueLayout(this);
         OnDestroy();
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.Destroy(Handle);
@@ -311,9 +311,7 @@ public abstract class UIComponent
     private void MarkDirty()
     {
         AnchorDirty = true;
-        Context.MarkLayoutDirty();
-        foreach (var node in _lowNodes)
-            node.AnchorDirty = true;
+        Context.EnqueueLayoutClosure(this);
     }
 
     private void DetachPoint()

@@ -40,9 +40,52 @@ public sealed class UIContext
     /// <summary>布局真正执行解析的次数（诊断用；无脏变化时不增加）。</summary>
     public int LayoutResolveCount { get; internal set; }
 
+    /// <summary>最近一次布局解析处理的节点数（诊断用）。</summary>
+    public int LastLayoutResolveNodes { get; internal set; }
+
     internal bool LayoutDirty { get; private set; }
 
-    internal void MarkLayoutDirty() => LayoutDirty = true;
+    private readonly HashSet<UIComponent> _layoutQueue = [];
+
+    /// <summary>把单个节点加入布局队列（去重）。</summary>
+    internal void EnqueueLayout(UIComponent control)
+    {
+        if (_layoutQueue.Add(control))
+            LayoutDirty = true;
+    }
+
+    /// <summary>把节点及其低节点闭包加入队列；依赖节点必须随源一起重算。</summary>
+    internal void EnqueueLayoutClosure(UIComponent control)
+    {
+        if (!_layoutQueue.Add(control))
+            return;
+
+        control.AnchorDirty = true;
+        LayoutDirty = true;
+        foreach (var low in control.LowNodes)
+            EnqueueLayoutClosure(low);
+    }
+
+    /// <summary>把整棵子树加入队列（新增子树或窗口 resize 使用）。</summary>
+    internal void EnqueueLayoutTree(UIComponent control)
+    {
+        if (_layoutQueue.Add(control))
+            LayoutDirty = true;
+
+        foreach (var child in control.Children)
+            EnqueueLayoutTree(child);
+
+        foreach (var low in control.LowNodes)
+            EnqueueLayoutClosure(low);
+    }
+
+    /// <summary>取走当前队列并清空，供一次布局解析消费。</summary>
+    internal List<UIComponent> TakeLayoutQueue()
+    {
+        var nodes = new List<UIComponent>(_layoutQueue);
+        _layoutQueue.Clear();
+        return nodes;
+    }
 
     internal void ClearLayoutDirty() => LayoutDirty = false;
 

@@ -152,7 +152,7 @@ public sealed class UIKit
         Tooltip.Visible = false;
 
         _context.Root = _rootHost;
-        _context.MarkLayoutDirty();
+        _context.EnqueueLayoutTree(_rootHost);
         if (ReferenceEquals(_context, UIContext.Default))
             UIInput.Root = _rootHost;
     }
