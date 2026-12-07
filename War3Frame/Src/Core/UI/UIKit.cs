@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace War3Frame;
@@ -78,9 +79,11 @@ public sealed class UIKit
 
     private readonly Dictionary<string, UIPanel> _panels = new(StringComparer.Ordinal);
     private readonly List<Registration> _registrations = [];
+    private readonly Dictionary<UILayer, UIRootFrame> _layerHosts = new();
     private int _sequence;
     private int _gameUI;
     private bool _built;
+    private UIRootFrame? _rootHost;
 
     /// <summary>构造一套 UI。非原生环境不查询游戏根节点。</summary>
     public UIKit()
@@ -94,7 +97,7 @@ public sealed class UIKit
     /// <summary>本组提示控件。创建时属于 Tooltip 层。</summary>
     public UITooltip? Tooltip { get; private set; }
 
-    /// <summary>记录面板。重复 key 返回已有实例。</summary>
+    /// <summary>记录面板。重复 key 返回已有实例；已构建后新增会立即挂到对应层。</summary>
     public UIPanel Add(UIPanel panel, UILayer layer = UILayer.Panel)
     {
         if (_panels.TryGetValue(panel.Name, out var existing))
@@ -102,6 +105,8 @@ public sealed class UIKit
         panel.Layer = layer;
         _panels[panel.Name] = panel;
         _registrations.Add(new Registration(layer, _sequence++, panel));
+        if (_built)
+            Attach(panel);
         return panel;
     }
 
@@ -110,6 +115,17 @@ public sealed class UIKit
     {
         if (_built) return;
         _built = true;
+
+        // 固定层级树：GameUI → 根 → 各层容器 → 面板。
+        // 原生层序 = 创建序，层容器按枚举顺序创建后，后加入同层面板不会越过更高层。
+        _rootHost = new UIRootFrame(_gameUI);
+        foreach (var layer in Enum.GetValues<UILayer>())
+        {
+            var host = new UIRootFrame(_rootHost.Handle);
+            _rootHost.AddChild(host);
+            _layerHosts[layer] = host;
+        }
+
         var ordered = new List<Registration>(_registrations);
         ordered.Sort(static (a, b) =>
         {
@@ -117,15 +133,24 @@ public sealed class UIKit
             return byLayer != 0 ? byLayer : a.Seq.CompareTo(b.Seq);
         });
         foreach (var registration in ordered)
-        {
-            registration.Panel.Initialize(_gameUI);
-            registration.Panel.Hide();
-        }
+            Attach(registration.Panel);
 
-        Tooltip = new UITooltip(_gameUI);
+        Tooltip = new UITooltip(_layerHosts[UILayer.Tooltip].Handle);
+        _layerHosts[UILayer.Tooltip].AddChild(Tooltip);
         Tooltip.Visible = false;
-        if (ordered.Count > 0)
-            UIInput.Root = ordered[^1].Panel.Root;
+
+        UIInput.Root = _rootHost;
+    }
+
+    /// <summary>把面板挂到所属层容器：初始化、逻辑父子、保持隐藏。</summary>
+    private void Attach(UIPanel panel)
+    {
+        if (!_layerHosts.TryGetValue(panel.Layer, out var host))
+            return;
+
+        panel.Initialize(host.Handle);
+        host.AddChild(panel.Root);
+        panel.Hide();
     }
 
     /// <summary>按名称取面板。</summary>
@@ -146,15 +171,25 @@ public sealed class UIKit
             panel.Hide();
     }
 
-    /// <summary>销毁本组全部面板与提示。</summary>
+    /// <summary>销毁本组全部面板、层容器与提示。</summary>
     public void Destroy()
     {
         for (var i = _registrations.Count - 1; i >= 0; i--)
             _registrations[i].Panel.Destroy();
         _registrations.Clear();
         _panels.Clear();
+
         Tooltip?.Destroy();
         Tooltip = null;
+
+        if (ReferenceEquals(UIInput.Root, _rootHost))
+            UIInput.Root = null;
+
+        foreach (var host in _layerHosts.Values)
+            host.Destroy();
+        _layerHosts.Clear();
+        _rootHost?.Destroy();
+        _rootHost = null;
         _built = false;
     }
 }

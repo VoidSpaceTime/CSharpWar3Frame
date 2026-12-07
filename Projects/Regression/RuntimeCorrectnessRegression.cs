@@ -64,6 +64,10 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "B1-buff-refresh-respects-absorb", BuffRefreshRespectsControlAbsorb));
         tests.Add(new(Group, "I1-consumable-consumed-at-cast", ConsumableItemIsConsumedAtCastCommit));
         tests.Add(new(Group, "SPATIAL-query-bounds", SpatialQueryBoundsAreBounded));
+        tests.Add(new(Group, "UI-ignore-control-not-hit", IgnoreControlDoesNotWinHit));
+        tests.Add(new(Group, "UI-destroy-clears-pointer-state", DestroyClearsPointerState));
+        tests.Add(new(Group, "UI-multi-panel-hit", MultiPanelHitUsesLayerRoots));
+        tests.Add(new(Group, "UI-dynamic-panel-after-build", PanelAddedAfterBuildIsAttached));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1034,6 +1038,158 @@ internal static class RuntimeCorrectnessRegression
         results.Clear();
         grid.QueryRect(0, 0, float.NaN, 10f, results);
         Check.That(results.Count == 0, "non-finite rect bounds return empty");
+    }
+
+    /// <summary>UI：MouseFilter.Ignore 的控件不参与命中派发；Stop 控件命中并吞世界点击。</summary>
+    private static void IgnoreControlDoesNotWinHit()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        try
+        {
+            var panel = new UIFrame(0);
+            panel.Size = new UIVec(0.8f, 0.6f);
+            panel.Position = new UIVec(0.4f, 0.3f);
+
+            var button = new UIButton(0);
+            button.Size = new UIVec(0.1f, 0.1f);
+            button.Position = new UIVec(0.4f, 0.3f);
+            panel.AddChild(button);
+
+            button.MouseFilter = MouseFilter.Ignore;
+            panel.FlushLayout();
+            var ignored = UILayout.Hit(panel, 0.4f, 0.3f, null);
+            Check.That(!ReferenceEquals(ignored.Winner, button),
+                "an Ignore control does not win the hit");
+
+            button.MouseFilter = MouseFilter.Stop;
+            var stopped = UILayout.Hit(panel, 0.4f, 0.3f, null);
+            Check.That(stopped.Winner == button && stopped.WorldClickSwallowed,
+                "a Stop control wins and swallows world clicks");
+        }
+        finally
+        {
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：销毁控件时清空捕获与悬停引用。</summary>
+    private static void DestroyClearsPointerState()
+    {
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        try
+        {
+            var button = new UIButton(0);
+            button.Size = new UIVec(0.1f, 0.1f);
+            button.Position = new UIVec(0.5f, 0.5f);
+            button.FlushLayout();
+
+            UIInput.CapturePointer(button);
+            Check.That(UIInput.Capture == button, "capture is set before destroy");
+
+            button.Destroy();
+            Check.That(UIInput.Capture == null, "destroy clears the capture reference");
+        }
+        finally
+        {
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+        }
+    }
+
+    /// <summary>UI：多面板都在同一层级树下，各自按钮都能命中。</summary>
+    private static void MultiPanelHitUsesLayerRoots()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var kit = new UIKit();
+        try
+        {
+            kit.Add(new HitPanel("left", 0.2f), UILayer.Panel);
+            kit.Add(new HitPanel("right", 0.8f), UILayer.Panel);
+            kit.Build();
+
+            var left = kit.Get<HitPanel>("left")!;
+            var right = kit.Get<HitPanel>("right")!;
+            kit.Show("left");
+            kit.Show("right");
+            UIInput.Root!.FlushLayout();
+
+            var leftHit = UILayout.Hit(UIInput.Root!, 0.2f, 0.5f, null);
+            Check.That(ReferenceEquals(leftHit.Winner, left.Button),
+                "left panel button wins on its own area");
+
+            var rightHit = UILayout.Hit(UIInput.Root!, 0.8f, 0.5f, null);
+            Check.That(ReferenceEquals(rightHit.Winner, right.Button),
+                "right panel button wins on its own area");
+        }
+        finally
+        {
+            kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：Build 之后新增的面板也会初始化并挂到对应层。</summary>
+    private static void PanelAddedAfterBuildIsAttached()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var kit = new UIKit();
+        try
+        {
+            kit.Build();
+            var late = new HitPanel("late", 0.5f);
+            kit.Add(late, UILayer.Popup);
+
+            Check.That(late.IsInitialized, "panel added after build is initialized");
+            kit.Show("late");
+            UIInput.Root!.FlushLayout();
+            Check.That(late.Root.IsVisibleEffective, "late panel becomes visible after show");
+        }
+        finally
+        {
+            kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    private sealed class HitPanel : UIPanel
+    {
+        private readonly float _x;
+
+        public HitPanel(string name, float x) : base(name) => _x = x;
+
+        public UIButton Button { get; private set; } = null!;
+
+        protected override void OnCreate(int parentFrame)
+        {
+            Root = new UIFrame(parentFrame)
+            {
+                Size = new UIVec(0.2f, 0.2f),
+                Position = new UIVec(_x, 0.5f)
+            };
+            Button = new UIButton(Root.Handle)
+            {
+                Size = new UIVec(0.1f, 0.1f),
+                Position = new UIVec(_x, 0.5f)
+            };
+            Root.AddChild(Button);
+        }
+
+        public override void Refresh()
+        {
+        }
     }
 
     // ---------------- B tick 中断异常 ----------------
