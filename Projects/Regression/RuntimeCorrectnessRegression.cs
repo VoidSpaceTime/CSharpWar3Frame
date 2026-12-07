@@ -68,6 +68,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-destroy-clears-pointer-state", DestroyClearsPointerState));
         tests.Add(new(Group, "UI-multi-panel-hit", MultiPanelHitUsesLayerRoots));
         tests.Add(new(Group, "UI-dynamic-panel-after-build", PanelAddedAfterBuildIsAttached));
+        tests.Add(new(Group, "UI-context-isolation", ContextIsolation));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1158,6 +1159,51 @@ internal static class RuntimeCorrectnessRegression
         finally
         {
             kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：两套 UIKit 使用不同 UIContext 时命中表互不污染。</summary>
+    private static void ContextIsolation()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var contextA = new UIContext();
+        var contextB = new UIContext();
+        var kitA = new UIKit(contextA);
+        var kitB = new UIKit(contextB);
+        try
+        {
+            kitA.Add(new HitPanel("a", 0.2f));
+            kitA.Build();
+            kitA.Show("a");
+
+            kitB.Add(new HitPanel("b", 0.8f));
+            kitB.Build();
+            kitB.Show("b");
+
+            contextA.Root!.FlushLayout();
+            contextB.Root!.FlushLayout();
+
+            Check.That(contextA.HitCount > 0 && contextB.HitCount > 0,
+                "each context owns its hit table");
+            Check.That(UIContext.Default.HitCount == 0,
+                "default context is not polluted by isolated contexts");
+
+            var hitA = UILayout.Hit(contextA.Root!, 0.2f, 0.5f, null);
+            Check.That(hitA.Winner is UIButton, "context A resolves hits in its own tree");
+
+            var hitB = UILayout.Hit(contextB.Root!, 0.8f, 0.5f, null);
+            Check.That(hitB.Winner is UIButton, "context B resolves hits in its own tree");
+        }
+        finally
+        {
+            kitA.Destroy();
+            kitB.Destroy();
             UIInput.ResetDispatch();
             UIHitRegistry.Reset();
             UIInputQueue.Reset();

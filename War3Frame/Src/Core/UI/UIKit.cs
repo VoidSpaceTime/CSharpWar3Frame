@@ -83,13 +83,24 @@ public sealed class UIKit
     private int _sequence;
     private int _gameUI;
     private bool _built;
+
+    private readonly UIContext _context;
     private UIRootFrame? _rootHost;
 
-    /// <summary>构造一套 UI。非原生环境不查询游戏根节点。</summary>
-    public UIKit()
+    /// <summary>构造一套 UI，使用默认上下文。非原生环境不查询游戏根节点。</summary>
+    public UIKit() : this(UIContext.Default)
     {
+    }
+
+    /// <summary>构造一套 UI，命中与根容器归属指定上下文。</summary>
+    public UIKit(UIContext context)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
         _gameUI = UIRuntime.NativeReady ? FrameHelper.GetGameUI() : 0;
     }
+
+    /// <summary>本套 UI 的上下文。</summary>
+    public UIContext Context => _context;
 
     /// <summary>游戏根 Frame。</summary>
     public int GameUI => _gameUI;
@@ -119,6 +130,7 @@ public sealed class UIKit
         // 固定层级树：GameUI → 根 → 各层容器 → 面板。
         // 原生层序 = 创建序，层容器按枚举顺序创建后，后加入同层面板不会越过更高层。
         _rootHost = new UIRootFrame(_gameUI);
+        _rootHost.SetContext(_context);
         foreach (var layer in Enum.GetValues<UILayer>())
         {
             var host = new UIRootFrame(_rootHost.Handle);
@@ -139,7 +151,9 @@ public sealed class UIKit
         _layerHosts[UILayer.Tooltip].AddChild(Tooltip);
         Tooltip.Visible = false;
 
-        UIInput.Root = _rootHost;
+        _context.Root = _rootHost;
+        if (ReferenceEquals(_context, UIContext.Default))
+            UIInput.Root = _rootHost;
     }
 
     /// <summary>把面板挂到所属层容器：初始化、逻辑父子、保持隐藏。</summary>
@@ -184,6 +198,8 @@ public sealed class UIKit
 
         if (ReferenceEquals(UIInput.Root, _rootHost))
             UIInput.Root = null;
+        if (ReferenceEquals(_context.Root, _rootHost))
+            _context.Root = null;
 
         foreach (var host in _layerHosts.Values)
             host.Destroy();

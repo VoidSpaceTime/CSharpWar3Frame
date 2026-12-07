@@ -11,6 +11,20 @@ public abstract class UIComponent
     private readonly List<UIComponent> _lowNodes = [];
     private bool _visible = true;
 
+    /// <summary>本控件所属 UI 上下文；AddChild 时从父节点继承。</summary>
+    internal UIContext Context { get; private set; } = UIContext.Default;
+
+    /// <summary>把上下文写入自身与整棵子树；切换上下文时从旧命中集移除。</summary>
+    internal void SetContext(UIContext context)
+    {
+        if (!ReferenceEquals(Context, context))
+            Context.RemoveHit(this);
+
+        Context = context;
+        foreach (var child in _children)
+            child.SetContext(context);
+    }
+
     /// <summary>War3 Frame 句柄。逻辑测试中为 0。</summary>
     public int Handle { get; protected set; }
 
@@ -154,6 +168,7 @@ public abstract class UIComponent
         child.Parent?._children.Remove(child);
         child.Parent = this;
         _children.Add(child);
+        child.SetContext(Context);
         child.AnchorDirty = true;
         SyncInteractive();
         OnChildAdded(child);
@@ -259,7 +274,7 @@ public abstract class UIComponent
         _children.Clear();
         DetachPoint();
         _lowNodes.Clear();
-        UIHitRegistry.Remove(this);
+        Context.RemoveHit(this);
         OnDestroy();
         if (UIRuntime.NativeReady && Handle != 0)
             FrameHelper.Destroy(Handle);
@@ -306,9 +321,9 @@ public abstract class UIComponent
     private void SyncInteractive()
     {
         if (IsVisibleEffective && AnchorResolved && Interactive)
-            UIHitRegistry.Add(this);
+            Context.AddHit(this);
         else
-            UIHitRegistry.Remove(this);
+            Context.RemoveHit(this);
         foreach (var child in _children)
             child.SyncInteractive();
     }

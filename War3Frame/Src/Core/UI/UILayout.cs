@@ -56,7 +56,7 @@ public static class UILayout
 
         UIComponent? winner = null;
         var swallowed = false;
-        foreach (var control in UIHitRegistry.Visible)
+        foreach (var control in root.Context.Hits)
         {
             if (control.MouseFilter == MouseFilter.Ignore)
                 continue; // Ignore 不参与命中派发
@@ -182,7 +182,7 @@ public static class UILayout
     /// <summary>已注册且 MouseFilter 为 Stop 的控件是否盖住该点。不按父矩形裁剪子控件。</summary>
     private static bool AnyBlockingHit(UIComponent root, float x, float y)
     {
-        foreach (var control in UIHitRegistry.Visible)
+        foreach (var control in root.Context.Hits)
         {
             if (control.MouseFilter == MouseFilter.Stop && InTree(control, root) && control.Anchor.Contains(x, y))
                 return true;
@@ -202,9 +202,9 @@ public static class UILayout
     {
         var visible = control.IsVisibleEffective && control.AnchorResolved && control.Interactive;
         if (visible)
-            UIHitRegistry.Add(control);
+            control.Context.AddHit(control);
         else
-            UIHitRegistry.Remove(control);
+            control.Context.RemoveHit(control);
     }
 }
 
