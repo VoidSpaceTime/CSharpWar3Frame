@@ -36,6 +36,7 @@ public static class UIInput
     {
         if (_nativeRegistered || !UIRuntime.NativeReady) return;
         _nativeRegistered = true;
+        UIAdaptive.RefreshFromNative();
 
         // 各事件组独立探测：原版 1.27、KKWE、YDWE 暴露的 DzAPI 子集不同（例如 YDWE 有鼠标事件但没有按键事件）。
         // UI 输入属可选能力，缺失的组跳过，其余玩家、事件桥、同步与主计时器照常启动。
@@ -109,6 +110,7 @@ public static class UIInput
         {
             if (input.Kind == UIRawKind.Resize)
             {
+                UIAdaptive.RefreshFromNative();
                 UILayout.MarkResize(_root);
                 _root.FlushLayout();
                 continue;

@@ -72,6 +72,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-context-input-isolation", ContextInputIsolation));
         tests.Add(new(Group, "UI-layout-dirty-flush", LayoutDirtyFlush));
         tests.Add(new(Group, "UI-layout-min-expand", LayoutMinAndExpand));
+        tests.Add(new(Group, "UI-adaptive-scale", AdaptiveScaleUsesClientSize));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1328,6 +1329,29 @@ internal static class RuntimeCorrectnessRegression
 
         box.FlushLayout();
         Check.Near(growChild.Anchor.H, 0.3f, "layout is stable across a second flush");
+    }
+
+    /// <summary>UI：自适应换算以 4:3 为逻辑空间，异常客户区尺寸回退单位换算。</summary>
+    private static void AdaptiveScaleUsesClientSize()
+    {
+        var originalWidth = UIAdaptive.ClientWidth;
+        var originalHeight = UIAdaptive.ClientHeight;
+        try
+        {
+            UIAdaptive.SetClientSize(1600f, 900f);
+
+            Check.Near(UIAdaptive.ScaleX(0.1f), 0.075f, "horizontal value follows the shorter axis");
+            Check.Near(UIAdaptive.ScaleY(0.1f), 0.1f, "vertical value keeps its baseline");
+            Check.Near(UIAdaptive.UnscaleX(0.075f), 0.1f, "unscale reverses the horizontal conversion");
+            Check.That(UIAdaptive.IsWideScreen, "16:9 is treated as wide screen");
+
+            UIAdaptive.SetClientSize(0f, 0f);
+            Check.Near(UIAdaptive.ScaleX(0.1f), 0.1f, "invalid client size falls back to identity");
+        }
+        finally
+        {
+            UIAdaptive.SetClientSize(originalWidth, originalHeight);
+        }
     }
 
     private sealed class HitPanel : UIPanel
