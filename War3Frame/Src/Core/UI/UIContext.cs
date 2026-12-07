@@ -16,6 +16,24 @@ public sealed class UIContext
     /// <summary>本上下文的根容器（由 UIKit.Build 写入）。</summary>
     public UIComponent? Root { get; internal set; }
 
+    /// <summary>当前捕获指针的控件。</summary>
+    public UIComponent? Capture { get; internal set; }
+
+    /// <summary>当前悬停控件。</summary>
+    public UIComponent? Hover { get; internal set; }
+
+    internal UIComponent? LastPressed;
+    internal float LastPressedTime = float.NegativeInfinity;
+
+    /// <summary>清空输入派发状态（测试隔离与上下文销毁时使用）。</summary>
+    internal void ResetInputState()
+    {
+        Capture = null;
+        Hover = null;
+        LastPressed = null;
+        LastPressedTime = float.NegativeInfinity;
+    }
+
     /// <summary>当前进入命中集的控件数量。</summary>
     public int HitCount => _hits.Count;
 

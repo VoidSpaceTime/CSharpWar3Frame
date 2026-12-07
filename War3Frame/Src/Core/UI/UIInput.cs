@@ -10,11 +10,7 @@ public static class UIInput
     /// <summary>双击窗口默认 0.3 秒。</summary>
     public const float DoubleClickSeconds = 0.3f;
 
-    private static UIComponent? _capture;
-    private static UIComponent? _hover;
     private static UIComponent? _root;
-    private static UIComponent? _lastPressed;
-    private static float _lastPressedTime = float.NegativeInfinity;
     private static bool _nativeRegistered;
     private static readonly List<JTrigger> _triggers = [];
 
@@ -32,7 +28,8 @@ public static class UIInput
     public static bool EnableKeyEvents { get; set; }
 
     /// <summary>当前指针捕获。松开后清空。</summary>
-    public static UIComponent? Capture => _capture;
+    /// <summary>默认上下文中当前捕获指针的控件。</summary>
+    public static UIComponent? Capture => UIContext.Default.Capture;
 
     /// <summary>War3 启动后注册一次全局鼠标、滚轮、移动和窗口缩放。回调只入队。</summary>
     public static void RegisterNative()
@@ -90,7 +87,7 @@ public static class UIInput
     private static bool HasNative(string name) => War3.GetNativeFunction(name) != IntPtr.Zero;
 
     /// <summary>按下即捕获，直到松开。</summary>
-    public static void CapturePointer(UIComponent control) => _capture = control;
+    public static void CapturePointer(UIComponent control) => control.Context.Capture = control;
 
     /// <summary>消费队列并投递事件。time 由帧循环传入。</summary>
     public static void Pump(float time)
@@ -129,11 +126,8 @@ public static class UIInput
     /// <summary>测试隔离。</summary>
     public static void ResetDispatch()
     {
-        _capture = null;
-        _hover = null;
+        UIContext.Default.ResetInputState();
         _root = null;
-        _lastPressed = null;
-        _lastPressedTime = float.NegativeInfinity;
     }
 
     /// <summary>
@@ -141,41 +135,45 @@ public static class UIInput
     /// </summary>
     internal static void NotifyDestroyed(UIComponent control)
     {
-        if (ReferenceEquals(_capture, control))
-            _capture = null;
+        var context = control.Context;
+        if (ReferenceEquals(context.Capture, control))
+            context.Capture = null;
 
-        if (ReferenceEquals(_hover, control))
-            _hover = null;
+        if (ReferenceEquals(context.Hover, control))
+            context.Hover = null;
 
-        if (ReferenceEquals(_lastPressed, control))
+        if (ReferenceEquals(context.LastPressed, control))
         {
-            _lastPressed = null;
-            _lastPressedTime = float.NegativeInfinity;
+            context.LastPressed = null;
+            context.LastPressedTime = float.NegativeInfinity;
         }
     }
 
-    private static void Dispatch(UIRawInput input, float time)
+    /// <summary>向指定根容器派发一次输入；捕获/悬停/双击状态按根容器所属上下文隔离。</summary>
+    public static void DispatchTo(UIComponent root, UIRawInput input, float time)
     {
-        var hit = UILayout.Hit(_root!, input.X, input.Y, _capture);
+        var context = root.Context;
+        var hit = UILayout.Hit(root, input.X, input.Y, context.Capture);
         var pointer = new UIPointer(input.X, input.Y, ButtonOf(input.Kind), time);
         var kind = input.Kind;
         if (kind is UIRawKind.LeftDown or UIRawKind.RightDown)
         {
             if (hit.Winner != null)
             {
-                _capture = hit.Winner;
+                context.Capture = hit.Winner;
                 hit.Winner.RaiseDragStart(pointer);
                 hit.Winner.RaisePressed(pointer);
-                if (ReferenceEquals(_lastPressed, hit.Winner) && time - _lastPressedTime <= DoubleClickSeconds)
+                if (ReferenceEquals(context.LastPressed, hit.Winner)
+                    && time - context.LastPressedTime <= DoubleClickSeconds)
                 {
                     hit.Winner.RaiseDoublePressed(pointer);
-                    _lastPressed = null;
-                    _lastPressedTime = float.NegativeInfinity;
+                    context.LastPressed = null;
+                    context.LastPressedTime = float.NegativeInfinity;
                 }
                 else
                 {
-                    _lastPressed = hit.Winner;
-                    _lastPressedTime = time;
+                    context.LastPressed = hit.Winner;
+                    context.LastPressedTime = time;
                 }
             }
 
@@ -184,22 +182,22 @@ public static class UIInput
 
         if (kind is UIRawKind.LeftUp or UIRawKind.RightUp)
         {
-            var target = _capture ?? hit.Winner;
+            var target = context.Capture ?? hit.Winner;
             target?.RaiseReleased(pointer);
-            if (_capture != null)
-                _capture.RaiseDragStop(pointer);
-            _capture = null;
+            if (context.Capture != null)
+                context.Capture.RaiseDragStop(pointer);
+            context.Capture = null;
             return;
         }
 
         if (kind == UIRawKind.Move)
         {
-            var target = _capture ?? hit.Winner;
-            if (_capture == null && !ReferenceEquals(_hover, hit.Winner))
+            var target = context.Capture ?? hit.Winner;
+            if (context.Capture == null && !ReferenceEquals(context.Hover, hit.Winner))
             {
-                _hover?.RaisePointerExited(pointer);
+                context.Hover?.RaisePointerExited(pointer);
                 hit.Winner?.RaisePointerEntered(pointer);
-                _hover = hit.Winner;
+                context.Hover = hit.Winner;
             }
 
             target?.RaiseDrag(pointer);
@@ -208,6 +206,12 @@ public static class UIInput
 
         if (kind == UIRawKind.Wheel)
             hit.Winner?.RaiseWheel(pointer, input.Wheel);
+    }
+
+    private static void Dispatch(UIRawInput input, float time)
+    {
+        if (_root != null)
+            DispatchTo(_root, input, time);
     }
 
     private static int ButtonOf(UIRawKind kind)

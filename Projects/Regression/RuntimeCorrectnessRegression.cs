@@ -69,6 +69,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-multi-panel-hit", MultiPanelHitUsesLayerRoots));
         tests.Add(new(Group, "UI-dynamic-panel-after-build", PanelAddedAfterBuildIsAttached));
         tests.Add(new(Group, "UI-context-isolation", ContextIsolation));
+        tests.Add(new(Group, "UI-context-input-isolation", ContextInputIsolation));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1199,6 +1200,57 @@ internal static class RuntimeCorrectnessRegression
 
             var hitB = UILayout.Hit(contextB.Root!, 0.8f, 0.5f, null);
             Check.That(hitB.Winner is UIButton, "context B resolves hits in its own tree");
+        }
+        finally
+        {
+            kitA.Destroy();
+            kitB.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>UI：输入派发的捕获/悬停状态按上下文隔离。</summary>
+    private static void ContextInputIsolation()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+
+        var contextA = new UIContext();
+        var contextB = new UIContext();
+        var kitA = new UIKit(contextA);
+        var kitB = new UIKit(contextB);
+        try
+        {
+            kitA.Add(new HitPanel("a", 0.2f));
+            kitA.Build();
+            kitA.Show("a");
+
+            kitB.Add(new HitPanel("b", 0.8f));
+            kitB.Build();
+            kitB.Show("b");
+
+            contextA.Root!.FlushLayout();
+            contextB.Root!.FlushLayout();
+
+            var panelA = kitA.Get<HitPanel>("a")!;
+            var panelB = kitB.Get<HitPanel>("b")!;
+
+            UIInput.DispatchTo(contextA.Root!, new UIRawInput(UIRawKind.LeftDown, 0.2f, 0.5f, 0), 1f);
+            Check.That(ReferenceEquals(contextA.Capture, panelA.Button),
+                "context A captures its own control");
+            Check.That(contextB.Capture == null, "context B capture is untouched");
+
+            UIInput.DispatchTo(contextB.Root!, new UIRawInput(UIRawKind.LeftDown, 0.8f, 0.5f, 0), 1f);
+            Check.That(ReferenceEquals(contextB.Capture, panelB.Button),
+                "context B captures its own control");
+
+            panelB.Button.Destroy();
+            Check.That(contextB.Capture == null, "destroy clears only its own context capture");
+            Check.That(ReferenceEquals(contextA.Capture, panelA.Button),
+                "other context capture is preserved");
         }
         finally
         {
