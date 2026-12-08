@@ -206,6 +206,35 @@ public static class BuffHelper
     #region 移除 Buff
 
     /// <summary>
+    ///     移除单位身上"有时长"的 Buff（duration 剩余时间 &gt;= 0）；永久 Buff（-1）保留。
+    ///     用于单位入池：临时负面状态不跨池，被动/装备的永久 Buff 不受影响。
+    /// </summary>
+    public static void RemoveTimedBuffs(Entity unit)
+    {
+        if (unit.IsNull) return;
+
+        var toDelete = new HashSet<Entity>();
+        foreach (var (_, attrEntity) in AttributeHelper.GetAllAttrs(unit))
+        {
+            foreach (var link in attrEntity.GetIncomingLinks<ModifyTarget>())
+            {
+                var buffEntity = link.Entity;
+                if (!buffEntity.TryGetComponent<Buff>(out _)) continue;
+                if (buffEntity.TryGetComponent<Duration>(out var duration) && duration.remaining >= 0f)
+                    toDelete.Add(buffEntity);
+            }
+        }
+
+        foreach (var buff in toDelete)
+        {
+            if (buff.IsNull) continue;
+            if (buff.TryGetComponent<ModifyTarget>(out var target) && !target.target.IsNull)
+                target.target.AddTag<AttrDirty>();
+            buff.DeleteEntity();
+        }
+    }
+
+    /// <summary>
     ///     移除单位身上的指定 Buff
     /// </summary>
     public static void RemoveBuff(Entity unit, string buffId)

@@ -82,6 +82,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "N2-native-zero-handle", NativeZeroHandleGuards));
         tests.Add(new(Group, "PLAYER-index-bounds", PlayerIndexBounds));
         tests.Add(new(Group, "UNIT-dispose-requires-disposing", DisposeRequiresDisposing));
+        tests.Add(new(Group, "AURA-permanent-buff-drops-on-death", AuraDropsPermanentBuffOnDeath));
+        tests.Add(new(Group, "UNIT-pool-clears-timed-buffs", PoolClearsTimedBuffs));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1635,6 +1637,62 @@ internal static class RuntimeCorrectnessRegression
             new UnitLifeState { isAlive = false, lifePhase = UnitLifecyclePhase.Disposing });
         UnitHelper.CleanupFinalizeEntityDispose(disposing);
         Check.That(disposing.IsNull, "a Disposing unit is finalized and deleted");
+    }
+
+    /// <summary>AURA：成员死亡或入池后永久 Buff 会被回收，复活且仍在范围内会重新获得。</summary>
+    private static void AuraDropsPermanentBuffOnDeath()
+    {
+        var store = new EntityStore();
+        var grid = new SystemRoot(store);
+        grid.Add(new SpatialGridSystem());
+
+        var unit = store.CreateEntity(new Position(10, 0, 0),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var emitter = AuraEmitter(store, 0, 0, 100, "aura:death", 5f);
+
+        grid.Update(new UpdateTick(.05f, .05f));
+        AuraBinder.Update(emitter);
+        Check.That(CountBuffs(store, "aura:death") == 1, "aura buff exists while alive");
+
+        var life = unit.GetComponent<UnitLifeState>();
+        life.isAlive = false;
+        life.lifePhase = UnitLifecyclePhase.Death;
+        unit.AddComponent(life);
+        AuraBinder.Update(emitter);
+        Check.That(MemberCount(emitter) == 0 && CountBuffs(store, "aura:death") == 0,
+            "death removes membership and the permanent aura buff");
+
+        life.isAlive = true;
+        life.lifePhase = UnitLifecyclePhase.Alive;
+        unit.AddComponent(life);
+        AuraBinder.Update(emitter);
+        Check.That(CountBuffs(store, "aura:death") == 1, "reviving inside the aura re-applies the buff");
+    }
+
+    /// <summary>UNIT：入池清有时长 Buff 与自身光环，永久 Buff、装备与技能保留。</summary>
+    private static void PoolClearsTimedBuffs()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        AttributeHelper.GetOrCreateAttr(unit, AttributeHelper.Health, 100);
+
+        BuffHelper.AddTimedBuff(store, unit, unit, "pool:timed", AttributeHelper.Health,
+            ModifyType.Flat, 5f, 5f);
+        BuffHelper.AddTimedBuff(store, unit, unit, "pool:permanent", AttributeHelper.Health,
+            ModifyType.Flat, 5f, -1f);
+        var aura = AuraHelper.CreateAura(store, unit, "pool:aura", 100f, AttributeHelper.Health,
+            ModifyType.Flat, 5f);
+
+        Check.That(UnitHelper.RequestPool(unit), "alive unit enters the pool");
+        Check.That(BuffHelper.FindBuffByIdOnUnit(unit, "pool:timed").IsNull,
+            "timed buffs are removed when pooling");
+        Check.That(!BuffHelper.FindBuffByIdOnUnit(unit, "pool:permanent").IsNull,
+            "permanent buffs survive pooling");
+        Check.That(aura.IsNull, "owner aura entities are removed when pooling");
+
+        Check.That(UnitHelper.AcquirePooled(unit), "pooled unit is reused");
+        Check.That(!BuffHelper.FindBuffByIdOnUnit(unit, "pool:permanent").IsNull,
+            "permanent buffs remain after reuse");
     }
 
     private sealed class ThemePanel : UIPanel

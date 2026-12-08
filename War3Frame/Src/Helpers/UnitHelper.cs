@@ -144,6 +144,10 @@ public static class UnitHelper
         // 入池即取消复活语义；池内单位由 Native 层隐藏，实体与原生句柄保留。
         RemoveRebornWaitTimer(unit);
 
+        // 临时状态不跨池：清有时长的 Buff 与自身光环；永久 Buff、装备、技能保留。
+        BuffHelper.RemoveTimedBuffs(unit);
+        AuraHelper.RemoveAllAuras(unit);
+
         state.isAlive = false;
         state.rebornTime = 0f;
         state.lifePhase = UnitLifecyclePhase.Pooled;

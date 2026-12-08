@@ -50,7 +50,7 @@ public static class AuraBinder
 
         foreach (var unit in candidates)
         {
-            if (unit.IsNull || !unit.HasComponent<UnitLifeState>())
+            if (unit.IsNull || UnitHelper.IsDead(unit) || !unit.HasComponent<UnitLifeState>())
                 continue;
 
             inRange.Add(unit.Id);
