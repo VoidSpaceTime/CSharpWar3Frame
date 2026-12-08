@@ -34,6 +34,9 @@ public static class SyncHelper
         JassApi.TriggerAddAction(_syncTrigger, OnSyncReceived);
     }
 
+    /// <summary>是否已执行 Initialize。</summary>
+    public static bool IsInitialized => _initialized;
+
     /// <summary>
     /// 注册同步前缀处理器
     /// 每个套件注册自己的 prefix（如 "inv", "abl", "buf"）

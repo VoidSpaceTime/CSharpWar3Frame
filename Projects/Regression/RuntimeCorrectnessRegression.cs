@@ -85,6 +85,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-permanent-buff-drops-on-death", AuraDropsPermanentBuffOnDeath));
         tests.Add(new(Group, "UNIT-pool-clears-timed-buffs", PoolClearsTimedBuffs));
         tests.Add(new(Group, "SYNC-module-hardening", SyncModuleHardening));
+        tests.Add(new(Group, "SYNC-consume-before-native-defers", SyncConsumeBeforeNativeDefers));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1755,6 +1756,24 @@ internal static class RuntimeCorrectnessRegression
             Check.That(ReferenceEquals(seenPlayer, player) && seenData == "payload",
                 "sync request carries the sender into the consumer");
             Check.That(request.IsNull, "the request is consumed");
+        }
+        finally
+        {
+            UISyncBridge.Reset();
+        }
+    }
+
+    /// <summary>SYNC：原生就绪前 Consume 不提前标记为已接入，避免错误注册。</summary>
+    private static void SyncConsumeBeforeNativeDefers()
+    {
+        UISyncBridge.Reset();
+        try
+        {
+            UISyncBridge.Consume("sync:late", _ => { });
+            UISyncBridge.Activate();
+
+            Check.That(!UISyncBridge.IsPrefixRegistered("sync:late"),
+                "prefix consumed before native readiness stays deferred");
         }
         finally
         {

@@ -1,6 +1,8 @@
 extern alias War3FrameRuntime;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.IO;
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Scripts.Process;
@@ -40,6 +42,13 @@ public static partial class Bootstrap
     public static void Main(bool isAot)
     {
         War3.EnableConsole();
+        // 客户端日志同时写控制台与临时文件，便于自动化读取回归结果。
+        var logPath = Path.Combine(Path.GetTempPath(), "war3frame-client.log");
+        var logFile = new StreamWriter(logPath, append: false, Encoding.UTF8) { AutoFlush = true };
+        Console.SetOut(new TeeWriter(Console.Out, logFile));
+        Console.SetError(new TeeWriter(Console.Error, logFile));
+        Console.WriteLine($"War3Frame client log: {logPath}");
+
         Console.WriteLine($"War3 test client started. isAot: {isAot}");
 
         // 消费者程序集的组件类型必须在 ECSInit 的 schema 初始化之前注册（AOT 路径）。
@@ -60,7 +69,11 @@ public static partial class Bootstrap
 
         // 场景更新挂到框架每 tick 扩展点；主计时器由 War3Init 统一启动，入口不再自建计时器。
         Game.Tick += _ => ItemCompanionAbilityValidationScenario.Update();
+        // 原生就绪前登记一个同步前缀，验证 War3Init 后能补注册。
+        UISyncBridge.Consume("wft", _ => { });
+
         Game.War3Init();
+        Console.WriteLine($"UI sync activate: {UISyncBridge.IsPrefixRegistered("wft")}");
 
         var func = War3.GetNativeFunction("CreateTimer");
         var p0 = JassApi.Player(0);
@@ -133,5 +146,50 @@ public static partial class Bootstrap
                 Console.WriteLine($"更新单位位置: x: {ux}, y: {uy}");
             });
         }
+    }
+}
+
+/// <summary>同时写入控制台与日志文件，保证客户端输出可被自动化读取。</summary>
+internal sealed class TeeWriter : TextWriter
+{
+    private readonly TextWriter _console;
+    private readonly TextWriter _file;
+
+    public TeeWriter(TextWriter console, TextWriter file)
+    {
+        _console = console;
+        _file = file;
+    }
+
+    public override Encoding Encoding => _console.Encoding;
+
+    public override void Write(char value)
+    {
+        _console.Write(value);
+        _file.Write(value);
+    }
+
+    public override void Write(string? value)
+    {
+        _console.Write(value);
+        _file.Write(value);
+    }
+
+    public override void WriteLine(string? value)
+    {
+        _console.WriteLine(value);
+        _file.WriteLine(value);
+    }
+
+    public override void WriteLine()
+    {
+        _console.WriteLine();
+        _file.WriteLine();
+    }
+
+    public override void Flush()
+    {
+        _console.Flush();
+        _file.Flush();
     }
 }

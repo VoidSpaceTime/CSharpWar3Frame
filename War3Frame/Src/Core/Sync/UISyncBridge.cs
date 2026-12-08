@@ -44,11 +44,32 @@ public static class UISyncBridge
         ArgumentNullException.ThrowIfNull(handler);
 
         _consumers[prefix] = handler;
-        if (UIRuntime.NativeReady && _registeredPrefixes.Add(prefix))
-        {
-            SyncHelper.Register(prefix, (player, data) =>
-                _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player }));
-        }
+        RegisterNativePrefix(prefix);
+    }
+
+    /// <summary>
+    /// 原生就绪后补注册此前已 Consume、但当时尚未就绪的 prefix；重复调用幂等。
+    /// 由 War3Init 在 SyncHelper.Initialize 之后调用。
+    /// </summary>
+    public static void Activate()
+    {
+        foreach (var prefix in _consumers.Keys)
+            RegisterNativePrefix(prefix);
+    }
+
+    /// <summary>是否已接入原生同步事件（仅表示已注册，不保证原生实际可用）。</summary>
+    public static bool IsPrefixRegistered(string prefix)
+    {
+        return !string.IsNullOrEmpty(prefix) && _registeredPrefixes.Contains(prefix);
+    }
+
+    private static void RegisterNativePrefix(string prefix)
+    {
+        if (!UIRuntime.NativeReady || !SyncHelper.IsInitialized || !_registeredPrefixes.Add(prefix))
+            return;
+
+        SyncHelper.Register(prefix, (player, data) =>
+            _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player }));
     }
 
     /// <summary>发送一次同步数据。非原生环境直接入队，便于逻辑验证。</summary>

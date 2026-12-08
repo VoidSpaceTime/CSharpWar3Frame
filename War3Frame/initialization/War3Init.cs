@@ -32,6 +32,7 @@ public static partial class Game
         SyncHelper.Initialize(Store);
         UIRuntime.NativeReady = true;
         UILoader.LoadTemplates();
+        UISyncBridge.Activate();
         UIInput.RegisterNative();
         //启动中心计时器
         War3NativeBootstrap.StartMainTimer(TICK_RATE, tick =>
