@@ -81,6 +81,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "N1-native-null-string", NativeRejectsNullString));
         tests.Add(new(Group, "N2-native-zero-handle", NativeZeroHandleGuards));
         tests.Add(new(Group, "PLAYER-index-bounds", PlayerIndexBounds));
+        tests.Add(new(Group, "UNIT-dispose-requires-disposing", DisposeRequiresDisposing));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1610,6 +1611,30 @@ internal static class RuntimeCorrectnessRegression
         Check.That(rejectedInit, "invalid player index is rejected during initialization");
         Check.That(PlayerHelper.Players.Length == countBefore,
             "failed initialization does not replace the static mirror");
+    }
+
+    /// <summary>UNIT：终态收尾只允许 Disposing 阶段；错误阶段抛异常且不删除实体。</summary>
+    private static void DisposeRequiresDisposing()
+    {
+        var store = new EntityStore();
+        var alive = Caster(store);
+        var rejected = false;
+        try
+        {
+            UnitHelper.CleanupFinalizeEntityDispose(alive);
+        }
+        catch (InvalidOperationException)
+        {
+            rejected = true;
+        }
+
+        Check.That(rejected, "disposing an alive unit is rejected");
+        Check.That(!alive.IsNull, "rejected disposal keeps the entity");
+
+        var disposing = store.CreateEntity(
+            new UnitLifeState { isAlive = false, lifePhase = UnitLifecyclePhase.Disposing });
+        UnitHelper.CleanupFinalizeEntityDispose(disposing);
+        Check.That(disposing.IsNull, "a Disposing unit is finalized and deleted");
     }
 
     private sealed class ThemePanel : UIPanel
