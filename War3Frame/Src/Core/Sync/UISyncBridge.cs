@@ -12,6 +12,9 @@ public struct UISyncRequest : IComponent
 
     /// <summary>同步数据。</summary>
     public string Data;
+
+    /// <summary>发送者玩家；本地队列产生时为 null。</summary>
+    public JPlayer? player;
 }
 
 /// <summary>
@@ -22,7 +25,7 @@ public static class UISyncBridge
 {
     private static readonly Queue<UISyncRequest> _pending = new();
     private static readonly HashSet<string> _registeredPrefixes = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, Action<string>> _consumers = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Action<JPlayer, string>> _consumers = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 单入口注册：登记消费处理器，原生环境再接入 SyncHelper 接收（重复调用幂等）。
@@ -30,12 +33,22 @@ public static class UISyncBridge
     /// </summary>
     public static void Consume(string prefix, Action<string> handler)
     {
+        ArgumentNullException.ThrowIfNull(handler);
+        Consume(prefix, (_, data) => handler(data));
+    }
+
+    /// <summary>带发送者身份的注册入口；本地队列产生的请求 player 为 null。</summary>
+    public static void Consume(string prefix, Action<JPlayer, string> handler)
+    {
         ArgumentException.ThrowIfNullOrEmpty(prefix);
         ArgumentNullException.ThrowIfNull(handler);
 
         _consumers[prefix] = handler;
         if (UIRuntime.NativeReady && _registeredPrefixes.Add(prefix))
-            SyncHelper.Register(prefix, (_, data) => _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data }));
+        {
+            SyncHelper.Register(prefix, (player, data) =>
+                _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player }));
+        }
     }
 
     /// <summary>发送一次同步数据。非原生环境直接入队，便于逻辑验证。</summary>
@@ -58,10 +71,10 @@ public static class UISyncBridge
     }
 
     /// <summary>分发一条请求到消费处理器；未注册前缀丢弃（实体仍由消费系统删除）。</summary>
-    internal static void Dispatch(string prefix, string data)
+    internal static void Dispatch(string prefix, string data, JPlayer? player)
     {
         if (_consumers.TryGetValue(prefix, out var handler))
-            handler(data);
+            handler(player!, data);
     }
 
     /// <summary>测试隔离：清空待处理队列、接收注册与消费处理器。</summary>

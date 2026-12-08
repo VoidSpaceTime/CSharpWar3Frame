@@ -42,10 +42,54 @@ public static class SyncHelper
     /// <param name="handler">处理回调 (发送者玩家, 数据字符串)</param>
     public static void Register(string prefix, Action<JPlayer, string> handler)
     {
+        ArgumentException.ThrowIfNullOrEmpty(prefix);
+        ArgumentNullException.ThrowIfNull(handler);
+
+        if (_handlers.ContainsKey(prefix))
+        {
+            // 同前缀重复注册只更新处理器；原生事件只注册一次，避免重复投递。
+            _handlers[prefix] = handler;
+            return;
+        }
+
         _handlers[prefix] = handler;
+
+        if (_syncTrigger is null)
+        {
+            if (UIRuntime.NativeReady)
+                throw new InvalidOperationException("SyncHelper.Register 必须在 SyncHelper.Initialize 之后调用");
+
+            // 非原生环境（回归/工具）：只登记处理器，供 Dispatch 驱动。
+            return;
+        }
 
         // 注册 War3 同步事件监听
         DzApi.DzTriggerRegisterSyncData(_syncTrigger, prefix, false);
+    }
+
+    /// <summary>移除同步前缀处理器；返回是否实际移除。原生事件注册保留。</summary>
+    public static bool Unregister(string prefix)
+    {
+        return !string.IsNullOrEmpty(prefix) && _handlers.Remove(prefix);
+    }
+
+    /// <summary>
+    /// 分发一条同步数据给已注册处理器。
+    /// 处理器异常只记录日志，不穿透到原生同步回调和后续消息。
+    /// </summary>
+    public static void Dispatch(string prefix, string data, JPlayer? player)
+    {
+        if (string.IsNullOrEmpty(prefix) || !_handlers.TryGetValue(prefix, out var handler))
+            return;
+
+        try
+        {
+            handler(player!, data);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[War3Frame] 同步处理器异常 prefix={prefix} player={player?.Handle}: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -57,10 +101,7 @@ public static class SyncHelper
         var data = DzApi.DzGetTriggerSyncData();
         var player = DzApi.DzGetTriggerSyncPlayer();
 
-        if (_handlers.TryGetValue(prefix, out var handler))
-        {
-            handler(player, data);
-        }
+        Dispatch(prefix, data, player);
     }
 
     #region Entity 编解码
@@ -114,7 +155,7 @@ public static class SyncHelper
         return negative ? "-" + result : result;
     }
 
-    /// <summary>将 Base36 字符串解码为 int</summary>
+    /// <summary>将 Base36 字符串解码为 int；无效输入抛 FormatException。</summary>
     public static int Base36ToInt(string encoded)
     {
         if (!TryBase36ToInt(encoded, out var value))
@@ -122,7 +163,8 @@ public static class SyncHelper
         return value;
     }
 
-    private static bool TryBase36ToInt(string encoded, out int value)
+    /// <summary>尝试将 Base36 字符串解码为 int，失败返回 false（供外部数据解析使用）。</summary>
+    public static bool TryBase36ToInt(string encoded, out int value)
     {
         value = 0;
         if (string.IsNullOrEmpty(encoded) || encoded.Length > 8) return false;
@@ -191,12 +233,25 @@ public static class SyncHelper
     }
 
     /// <summary>
-    /// 解码浮点数
+    /// 解码浮点数；无效输入抛 FormatException。
     /// 与 <see cref="EncodeFloat"/> 对称，固定按不变区域解析。
     /// </summary>
     public static float DecodeFloat(string encoded)
     {
-        return int.Parse(encoded, NumberStyles.Integer, CultureInfo.InvariantCulture) / 10f;
+        if (!TryDecodeFloat(encoded, out var value))
+            throw new FormatException($"无效的同步浮点数：{encoded}");
+        return value;
+    }
+
+    /// <summary>尝试解析同步浮点数（1 位小数定点），失败返回 false。</summary>
+    public static bool TryDecodeFloat(string? encoded, out float value)
+    {
+        value = 0f;
+        if (!int.TryParse(encoded, NumberStyles.Integer, CultureInfo.InvariantCulture, out var scaled))
+            return false;
+
+        value = scaled / 10f;
+        return true;
     }
 
     #endregion

@@ -84,6 +84,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UNIT-dispose-requires-disposing", DisposeRequiresDisposing));
         tests.Add(new(Group, "AURA-permanent-buff-drops-on-death", AuraDropsPermanentBuffOnDeath));
         tests.Add(new(Group, "UNIT-pool-clears-timed-buffs", PoolClearsTimedBuffs));
+        tests.Add(new(Group, "SYNC-module-hardening", SyncModuleHardening));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1693,6 +1694,72 @@ internal static class RuntimeCorrectnessRegression
         Check.That(UnitHelper.AcquirePooled(unit), "pooled unit is reused");
         Check.That(!BuffHelper.FindBuffByIdOnUnit(unit, "pool:permanent").IsNull,
             "permanent buffs remain after reuse");
+    }
+
+    /// <summary>SYNC：重复注册只保留最新处理器、异常不穿透、可反注册；提供非抛异常解析入口。</summary>
+    private static void SyncModuleHardening()
+    {
+        var calls = 0;
+        SyncHelper.Register("sync:dup", (_, _) => calls++);
+        SyncHelper.Register("sync:dup", (_, _) =>
+        {
+            calls++;
+            throw new InvalidOperationException("handler failure");
+        });
+
+        var threw = false;
+        try
+        {
+            SyncHelper.Dispatch("sync:dup", "x", null);
+        }
+        catch (Exception)
+        {
+            threw = true;
+        }
+
+        Check.That(!threw, "a throwing handler does not escape dispatch");
+        Check.That(calls == 1, "only the latest handler is invoked");
+        Check.That(SyncHelper.Unregister("sync:dup"), "registered prefix can be removed");
+        Check.That(!SyncHelper.Unregister("sync:dup"), "removing twice reports false");
+
+        Check.That(!SyncHelper.TryDecodeFloat("bad", out _), "malformed float is rejected without throwing");
+        Check.That(SyncHelper.TryDecodeFloat("123", out var decoded) && Math.Abs(decoded - 12.3f) < .001f,
+            "try-decode parses valid floats");
+        Check.That(SyncHelper.TryBase36ToInt("z", out var base36) && base36 == 35,
+            "try-base36 parses valid values");
+        Check.That(!SyncHelper.TryBase36ToInt("!", out _), "invalid base36 is rejected");
+
+        UISyncBridge.Reset();
+        try
+        {
+            JPlayer? seenPlayer = null;
+            string? seenData = null;
+            var player = new JPlayer();
+            UISyncBridge.Consume("sync:player", (sender, data) =>
+            {
+                seenPlayer = sender;
+                seenData = data;
+            });
+
+            var store = new EntityStore();
+            var request = store.CreateEntity(new UISyncRequest
+            {
+                Prefix = "sync:player",
+                Data = "payload",
+                player = player
+            });
+            var root = new SystemRoot(store);
+            root.Add(new UISyncResolveSystem());
+            root.Update(new UpdateTick(.01f, .01f));
+
+            Check.That(ReferenceEquals(seenPlayer, player) && seenData == "payload",
+                "sync request carries the sender into the consumer");
+            Check.That(request.IsNull, "the request is consumed");
+        }
+        finally
+        {
+            UISyncBridge.Reset();
+        }
     }
 
     private sealed class ThemePanel : UIPanel
