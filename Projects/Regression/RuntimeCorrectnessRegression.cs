@@ -80,6 +80,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UI-style-template-creation", StyleTemplateCreation));
         tests.Add(new(Group, "N1-native-null-string", NativeRejectsNullString));
         tests.Add(new(Group, "N2-native-zero-handle", NativeZeroHandleGuards));
+        tests.Add(new(Group, "PLAYER-index-bounds", PlayerIndexBounds));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1544,6 +1545,71 @@ internal static class RuntimeCorrectnessRegression
 
         Check.That(!NativeEntityIndex.TryGetByNative(default, out _),
             "zero native handle is never indexed");
+    }
+
+    /// <summary>PLAYER：玩家索引越界时给出 ArgumentOutOfRangeException，且失败不破坏静态镜像。</summary>
+    private static void PlayerIndexBounds()
+    {
+        var countBefore = PlayerHelper.Players.Length;
+
+        var rejectedHigh = false;
+        try
+        {
+            PlayerHelper.GetPlayer(countBefore);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            rejectedHigh = true;
+        }
+
+        var rejectedNegative = false;
+        try
+        {
+            PlayerHelper.GetPlayer(-1);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            rejectedNegative = true;
+        }
+
+        var store = new EntityStore();
+        var sourceEntity = store.CreateEntity();
+        var targetEntity = store.CreateEntity();
+        sourceEntity.AddComponent(PlayerAllianceState.Create(16));
+
+        var source = new PlayerNative { index = 0, getentity = sourceEntity };
+        var target = new PlayerNative { index = 99, getentity = targetEntity };
+
+        var rejectedAlliance = false;
+        try
+        {
+            PlayerHelper.SetAlliance(source, target, true);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            rejectedAlliance = true;
+        }
+
+        var invalidPlayers = new[]
+        {
+            new PlayerNative { index = 20, getentity = store.CreateEntity() }
+        };
+        var rejectedInit = false;
+        try
+        {
+            PlayerHelper.InitializePlayers(ref invalidPlayers);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            rejectedInit = true;
+        }
+
+        Check.That(rejectedHigh, "player index equal to count is rejected");
+        Check.That(rejectedNegative, "negative player index is rejected");
+        Check.That(rejectedAlliance, "alliance target index is rejected");
+        Check.That(rejectedInit, "invalid player index is rejected during initialization");
+        Check.That(PlayerHelper.Players.Length == countBefore,
+            "failed initialization does not replace the static mirror");
     }
 
     private sealed class ThemePanel : UIPanel

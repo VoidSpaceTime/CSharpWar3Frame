@@ -22,16 +22,27 @@ public static class PlayerHelper
     /// </summary>
     public static ref PlayerNative GetPlayer(int index)
     {
+        if ((uint)index >= (uint)_players.Length)
+            throw new ArgumentOutOfRangeException(nameof(index), index,
+                $"玩家索引超出范围 [0, {_players.Length})");
+
         return ref _players[index];
     }
 
     /// <summary>
     /// 初始化玩家镜像数组：为每个玩家实体挂载默认联盟状态组件。
+    /// 只在游戏开始时调用一次；重复调用会重建联盟状态与 dirty 标记。
     /// </summary>
     public static void InitializePlayers(ref PlayerNative[] players)
     {
-        // 修正：原为 _players = PlayerHelper._players（自赋值），导致玩家镜像恒空、
-        // 原生事件桥未注册、联盟矩阵保持默认全 Allie。此处必须引用调用方传入的数组。
+        // 先整体校验，避免中途抛异常后把静态镜像写坏。
+        foreach (var player in players)
+        {
+            if ((uint)player.index >= MaxPlayers)
+                throw new ArgumentOutOfRangeException(nameof(players), player.index,
+                    $"玩家索引超出范围 [0, {MaxPlayers})");
+        }
+
         _players = players;
 
         // 玩家实体挂载联盟状态组件（ECS 真相）。
@@ -162,6 +173,10 @@ public static class PlayerHelper
             state = PlayerAllianceState.Create(MaxPlayers);
             source.getentity.AddComponent(state);
         }
+
+        if ((uint)target.index >= (uint)state.bits.Length)
+            throw new ArgumentOutOfRangeException(nameof(target), target.index,
+                $"目标玩家索引超出范围 [0, {state.bits.Length})");
 
         ref var targetBits = ref state.bits[target.index];
 
