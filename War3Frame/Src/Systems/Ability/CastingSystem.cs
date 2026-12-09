@@ -40,6 +40,7 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
         if (ability.IsNull || !ability.TryGetComponent<AbilityBase>(out var abilityBase)
             || UnitHelper.IsDead(unit)
             || !IsValidItemCast(unit, request)
+            || !IsAbilityOwnedBy(unit, request)
             || abilityBase.state != AbilityState.Ready
             || !AbilityCostHelper.CheckCost(unit, ability)
             || !ControlHelper.CanCast(unit))
@@ -139,6 +140,14 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
 
         abilityBase.state = AbilityState.Casting;
         request.ability.AddComponent(abilityBase);
+    }
+
+    /// <summary>
+    /// 非物品技能若登记了 owner，则只能由 owner 发起施法；无 owner 的共享技能保持可施放。
+    /// </summary>
+    private static bool IsAbilityOwnedBy(Entity unit, CastRequest request)
+    {
+        return !request.ability.TryGetComponent<AbilityOwner>(out var owner) || owner.owner == unit;
     }
 
     /// <summary>

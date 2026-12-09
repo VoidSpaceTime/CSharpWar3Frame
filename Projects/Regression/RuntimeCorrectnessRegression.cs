@@ -92,6 +92,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "ABILITY-passive-other-triggers", AbilityPassiveOtherTriggers));
         tests.Add(new(Group, "ABILITY-passive-chain-depth", AbilityPassiveChainDepth));
         tests.Add(new(Group, "ABILITY-interrupt-tag-lifetime", InterruptTagLifetime));
+        tests.Add(new(Group, "ABILITY-cast-request-ownership", CastRequestOwnership));
         tests.Add(new(Group, "TRIGGER-condition-library", TriggerConditionLibrary));
         tests.Add(new(Group, "TRIGGER-action-library", TriggerActionLibrary));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
@@ -2342,6 +2343,28 @@ internal static class RuntimeCorrectnessRegression
         castRoot.Add(new TriggerSystem());
         castRoot.Update(new UpdateTick(.01f, .01f));
         Check.That(caster.Tags.Has<CastInterruptedTag>(), "InterruptCast tags a casting target");
+    }
+
+    /// <summary>ABILITY：非物品技能登记 owner 后，只有 owner 能发起施法。</summary>
+    private static void CastRequestOwnership()
+    {
+        var store = new EntityStore();
+        var caster = Caster(store);
+        var owner = Caster(store, 10);
+        var ability = Ability(store, "ownership", range: 1000, castPoint: 5);
+        ability.AddComponent(new AbilityOwner(owner));
+        var root = CastRoot(store);
+
+        caster.AddComponent(new CastRequest { ability = ability });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(!caster.HasComponent<CastState>() && !caster.HasComponent<CastRequest>(),
+            "a foreign-owned ability request is rejected");
+        Check.That(ability.GetComponent<AbilityBase>().state == AbilityState.Ready,
+            "rejected request keeps the ability ready");
+
+        owner.AddComponent(new CastRequest { ability = ability });
+        root.Update(new UpdateTick(.05f, .1f));
+        Check.That(owner.HasComponent<CastState>(), "the owner can cast the ability");
     }
 
     private sealed class ThemePanel : UIPanel
