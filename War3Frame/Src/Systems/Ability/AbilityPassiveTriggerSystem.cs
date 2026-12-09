@@ -6,35 +6,11 @@ using War3Frame.Systems;
 
 namespace War3Frame.Src.Systems;
 
-/// <summary>
-/// 被动技能触发系统：把伤害事实转换为拥有者的 OnOwnerDamaged / OnOwnerDealDamage 行为。
-/// 只创建效果实体，结算仍由既有效果管线完成。
-/// </summary>
-[SystemRegister(SystemKind.Interval, 130)]
-public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
+/// <summary>技能被动行为的共享触发入口。</summary>
+internal static class AbilityPassiveTriggers
 {
-    private readonly List<(Entity Source, Entity Target)> _pending = new();
-
-    protected override void OnUpdate()
-    {
-        _pending.Clear();
-        Query.ForEachEntity((ref DamageEvent damage, Entity entity) =>
-        {
-            _pending.Add((damage.source, damage.target));
-        });
-
-        foreach (var (source, target) in _pending)
-        {
-            if (!target.IsNull)
-                Trigger(target, source, AbilityBehaviorTrigger.OnOwnerDamaged);
-
-            if (!source.IsNull)
-                Trigger(source, target, AbilityBehaviorTrigger.OnOwnerDealDamage);
-        }
-    }
-
     /// <summary>对拥有者的全部技能触发指定被动行为；死亡拥有者不再触发。</summary>
-    private static void Trigger(Entity owner, Entity targetUnit, AbilityBehaviorTrigger trigger)
+    public static void Trigger(Entity owner, Entity targetUnit, AbilityBehaviorTrigger trigger)
     {
         if (owner.IsNull || UnitHelper.IsDead(owner))
             return;
@@ -46,6 +22,93 @@ public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
                 continue;
 
             AbilityEffectHelper.TriggerBehaviorEffect(owner, ability, trigger, targetUnit);
+        }
+    }
+}
+
+/// <summary>伤害事实驱动的被动：OnOwnerDamaged / OnOwnerDealDamage / OnHit。</summary>
+[SystemRegister(SystemKind.Interval, 130)]
+public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
+{
+    private readonly List<(Entity Source, Entity Target, DamageSrc SourceKind)> _pending = new();
+
+    protected override void OnUpdate()
+    {
+        _pending.Clear();
+        Query.ForEachEntity((ref DamageEvent damage, Entity entity) =>
+        {
+            _pending.Add((damage.source, damage.target, damage.damage.damageSrc));
+        });
+
+        foreach (var (source, target, sourceKind) in _pending)
+        {
+            if (!target.IsNull)
+                AbilityPassiveTriggers.Trigger(target, source, AbilityBehaviorTrigger.OnOwnerDamaged);
+
+            if (!source.IsNull)
+            {
+                AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnOwnerDealDamage);
+                if (sourceKind is DamageSrc.Melee or DamageSrc.Ranged)
+                    AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnHit);
+            }
+        }
+    }
+}
+
+/// <summary>死亡事实驱动的被动：拥有者死亡时触发 OnDeath，目标为击杀者（可能为空）。</summary>
+[SystemRegister(SystemKind.Interval, 130)]
+public class AbilityPassiveDeathSystem : QuerySystem<UnitDiedEvent>
+{
+    private readonly List<(Entity Unit, Entity Source)> _pending = new();
+
+    protected override void OnUpdate()
+    {
+        _pending.Clear();
+        Query.ForEachEntity((ref UnitDiedEvent died, Entity entity) =>
+        {
+            _pending.Add((died.unit, died.source));
+        });
+
+        foreach (var (unit, source) in _pending)
+        {
+            if (!unit.IsNull)
+                AbilityPassiveTriggers.Trigger(unit, source, AbilityBehaviorTrigger.OnDeath);
+        }
+    }
+}
+
+/// <summary>周期被动：按技能上的 AbilityPeriodicState 间隔触发 Periodic 行为。</summary>
+[SystemRegister(SystemKind.Interval, 130)]
+public class AbilityPeriodicTriggerSystem : QuerySystem<AbilityPeriodicState, AbilityOwner, AbilitySpecData>
+{
+    private readonly List<(Entity Owner, Entity Ability)> _due = new();
+
+    protected override void OnUpdate()
+    {
+        _due.Clear();
+        Query.ForEachEntity((ref AbilityPeriodicState state, ref AbilityOwner ownerLink, ref AbilitySpecData spec, Entity ability) =>
+        {
+            var owner = ownerLink.owner;
+            if (owner.IsNull || UnitHelper.IsDead(owner) || state.interval <= 0f)
+                return;
+
+            state.remaining -= Tick.deltaTime;
+            var fired = false;
+            var guard = 0;
+            while (state.remaining <= 0f && guard++ < 8)
+            {
+                state.remaining += state.interval;
+                fired = true;
+            }
+
+            if (fired)
+                _due.Add((owner, ability));
+        });
+
+        foreach (var (owner, ability) in _due)
+        {
+            if (!owner.IsNull && !ability.IsNull)
+                AbilityEffectHelper.TriggerBehaviorEffect(owner, ability, AbilityBehaviorTrigger.Periodic, owner);
         }
     }
 }

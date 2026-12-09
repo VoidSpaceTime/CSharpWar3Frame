@@ -80,7 +80,12 @@ public enum AbilityBehaviorTrigger
     OnGranted,
     OnRemoved,
     OnOwnerDamaged,
-    OnOwnerDealDamage
+    OnOwnerDealDamage,
+    OnHit,
+    OnDeath,
+    OnEquip,
+    OnUnequip,
+    Periodic
 }
 
 /// <summary>
@@ -130,6 +135,19 @@ public sealed class AbilitySpec
 
     /// <summary>持续吟唱 tick 间隔，0 表示不触发 tick。</summary>
     public LevelValue channelTickInterval = LevelValue.Fixed(0f);
+
+    /// <summary>周期被动触发间隔（秒）；&gt; 0 时 BuildTo 会挂 AbilityPeriodicState。</summary>
+    public float periodicInterval;
+}
+
+/// <summary>周期被动计时状态：挂在 ability 实体上，由周期触发系统推进。</summary>
+public struct AbilityPeriodicState : IComponent
+{
+    /// <summary>触发间隔（秒）。</summary>
+    public float interval;
+
+    /// <summary>距下一次触发的剩余时间。</summary>
+    public float remaining;
 }
 
 /// <summary>

@@ -217,6 +217,39 @@ public sealed class AbilitySpecBuilder
         return AddEffectBehavior(AbilityBehaviorTrigger.OnOwnerDealDamage, configure);
     }
 
+    /// <summary>添加攻击命中时触发的效果链（目标为被命中单位）。</summary>
+    public AbilitySpecBuilder OnHit(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnHit, configure);
+    }
+
+    /// <summary>添加拥有者死亡时触发的效果链（目标为击杀者，可能为空）。</summary>
+    public AbilitySpecBuilder OnDeath(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnDeath, configure);
+    }
+
+    /// <summary>添加拥有者装备物品时触发的效果链。</summary>
+    public AbilitySpecBuilder OnEquip(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnEquip, configure);
+    }
+
+    /// <summary>添加拥有者卸下物品时触发的效果链。</summary>
+    public AbilitySpecBuilder OnUnequip(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnUnequip, configure);
+    }
+
+    /// <summary>
+    /// 添加周期被动：每 interval 秒触发一次效果链。
+    /// </summary>
+    public AbilitySpecBuilder Periodic(float interval, Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        _spec.periodicInterval = interval;
+        return AddEffectBehavior(AbilityBehaviorTrigger.Periodic, configure);
+    }
+
     /// <summary>
     /// 构建完整技能规格数据。
     /// </summary>
@@ -267,6 +300,15 @@ public sealed class AbilitySpecBuilder
             ability.AddComponent(spec.experience.Value);
 
         ability.AddComponent(new AbilitySpecData { spec = spec });
+        if (spec.periodicInterval > 0f)
+        {
+            ability.AddComponent(new AbilityPeriodicState
+            {
+                interval = spec.periodicInterval,
+                remaining = spec.periodicInterval
+            });
+        }
+
         if (spec.behaviors.Count > 0)
         {
             ability.AddComponent(new AbilityBehaviorData

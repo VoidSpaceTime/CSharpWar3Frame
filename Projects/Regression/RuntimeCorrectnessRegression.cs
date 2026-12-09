@@ -88,6 +88,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "SYNC-consume-before-native-defers", SyncConsumeBeforeNativeDefers));
         tests.Add(new(Group, "PROJECTILE-template-visual-cloned", ProjectileTemplateVisualIsCloned));
         tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
+        tests.Add(new(Group, "ABILITY-passive-other-triggers", AbilityPassiveOtherTriggers));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1877,6 +1878,82 @@ internal static class RuntimeCorrectnessRegression
 
         Check.That(targets.Contains(attacker.Id) && targets.Contains(victim.Id),
             "damaged behavior targets the attacker and dealt behavior targets the victim");
+    }
+
+    /// <summary>ABILITY：命中/死亡/装备/卸下/周期被动各自在对应事实下触发。</summary>
+    private static void AbilityPassiveOtherTriggers()
+    {
+        // OnHit：近战伤害事实触发攻击者技能。
+        var store = new EntityStore();
+        var attacker = Caster(store, 10);
+        var victim = Caster(store);
+        var ability = store.CreateEntity();
+        AbilitySpecBuilder.Create("passive:hit")
+            .OnHit(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(ability, 1);
+        ability.AddComponent(new AbilityOwner(attacker));
+        store.CreateEntity(new DamageEvent
+        {
+            source = attacker,
+            target = victim,
+            damage = new DamageBase { damage = 10f, damageSrc = DamageSrc.Melee }
+        });
+        var damageRoot = new SystemRoot(store);
+        damageRoot.Add(new AbilityPassiveTriggerSystem());
+        damageRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(store.Query<HealEffectData>().Count == 1, "OnHit fires on melee damage");
+
+        // OnDeath：死亡事实触发死者技能。
+        var deathStore = new EntityStore();
+        var dying = Caster(deathStore);
+        var killer = Caster(deathStore, 10);
+        var deathAbility = deathStore.CreateEntity();
+        AbilitySpecBuilder.Create("passive:death")
+            .OnDeath(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(deathAbility, 1);
+        deathAbility.AddComponent(new AbilityOwner(dying));
+        deathStore.CreateEntity(new UnitDiedEvent { unit = dying, source = killer });
+        var deathRoot = new SystemRoot(deathStore);
+        deathRoot.Add(new AbilityPassiveDeathSystem());
+        deathRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(deathStore.Query<HealEffectData>().Count == 1, "OnDeath fires when the owner dies");
+
+        // OnEquip / OnUnequip：装备与卸下事实触发拥有者技能。
+        var itemStore = new EntityStore();
+        var unit = itemStore.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
+        var equipAbility = itemStore.CreateEntity();
+        AbilitySpecBuilder.Create("passive:equip")
+            .OnEquip(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .OnUnequip(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(equipAbility, 1);
+        equipAbility.AddComponent(new AbilityOwner(unit));
+        var item = itemStore.CreateEntity(new ItemBase());
+        var itemRoot = new SystemRoot(itemStore);
+        itemRoot.Add(new ItemAttachWorkflowSystem());
+        itemRoot.Add(new ItemRemoveWorkflowSystem());
+        ItemHelper.EquipToUnit(item, unit, 0);
+        itemRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(item.HasComponent<ItemOwner>(), "fixture item is attached");
+        Check.That(itemStore.Query<HealEffectData>().Count == 1, "OnEquip fires when the item is attached");
+
+        ItemHelper.DropToGround(item, 0f, 0f);
+        itemRoot.Update(new UpdateTick(.01f, .02f));
+        Check.That(itemStore.Query<HealEffectData>().Count == 2, "OnUnequip fires when the item is detached");
+
+        // Periodic：按间隔触发。
+        var periodicStore = new EntityStore();
+        var owner = Caster(periodicStore);
+        var periodicAbility = periodicStore.CreateEntity();
+        AbilitySpecBuilder.Create("passive:periodic")
+            .Periodic(1f, e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(periodicAbility, 1);
+        periodicAbility.AddComponent(new AbilityOwner(owner));
+        var periodicRoot = new SystemRoot(periodicStore);
+        periodicRoot.Add(new AbilityPeriodicTriggerSystem());
+        periodicRoot.Update(new UpdateTick(.6f, .6f));
+        Check.That(periodicStore.Query<HealEffectData>().Count == 0, "periodic does not fire early");
+        periodicRoot.Update(new UpdateTick(.6f, 1.2f));
+        Check.That(periodicStore.Query<HealEffectData>().Count == 1, "periodic fires after the interval");
     }
 
     private sealed class ThemePanel : UIPanel

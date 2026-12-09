@@ -245,6 +245,8 @@ internal static class ItemLifecycleOperations
         container.currentCount++;
         owner.AddComponent(container);
         ItemCompanionAbilityHelper.TryEnsureCompanion(item, out _);
+
+        AbilityPassiveTriggers.Trigger(owner, owner, AbilityBehaviorTrigger.OnEquip);
         return true;
     }
 
@@ -263,6 +265,8 @@ internal static class ItemLifecycleOperations
     /// </summary>
     public static void Detach(Entity item, bool dropToGround, float x, float y, float z)
     {
+        var detachedOwner = item.TryGetComponent<ItemOwner>(out var ownerBefore) ? ownerBefore.unit : default;
+
         ItemCompanionAbilityHelper.UnbindOwner(item);
         ModifyHelper.RemoveModifiersFromSource(item);
 
@@ -304,6 +308,9 @@ internal static class ItemLifecycleOperations
         {
             item.RemoveTag<ItemGroundTag>();
         }
+
+        if (!detachedOwner.IsNull)
+            AbilityPassiveTriggers.Trigger(detachedOwner, detachedOwner, AbilityBehaviorTrigger.OnUnequip);
     }
 
     /// <summary>按现有 Attach 规则验证调用方指定槽位是否可用。</summary>
