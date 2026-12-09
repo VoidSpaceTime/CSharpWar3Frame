@@ -90,6 +90,8 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
         tests.Add(new(Group, "ABILITY-passive-other-triggers", AbilityPassiveOtherTriggers));
         tests.Add(new(Group, "ABILITY-passive-chain-depth", AbilityPassiveChainDepth));
+        tests.Add(new(Group, "TRIGGER-condition-library", TriggerConditionLibrary));
+        tests.Add(new(Group, "TRIGGER-action-library", TriggerActionLibrary));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -2024,6 +2026,187 @@ internal static class RuntimeCorrectnessRegression
                 depthFour++;
         });
         Check.That(depthFour == 1, "the resolved damage event keeps the chain depth");
+    }
+
+    /// <summary>TRIGGER：新增内置条件（HasBuff/生命阈值/死亡/存活）与注册校验。</summary>
+    private static void TriggerConditionLibrary()
+    {
+        static Entity Fire(EntityStore store, Entity source, Entity target)
+        {
+            return store.CreateEntity(
+                new DamageEvent { source = source, target = target },
+                new TriggerEventMarker
+                {
+                    eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                    source = source,
+                    target = target
+                });
+        }
+
+        // HealthBelow
+        var store1 = new EntityStore();
+        var unit1 = Caster(store1);
+        var attacker1 = Caster(store1, 10);
+        AttributeHelper.GetOrCreateAttr(unit1, AttributeHelper.Health, 100f);
+        AttributeHelper.SetCurrent(unit1, AttributeHelper.Health, 20f);
+        var hits1 = 0;
+        var action1 = TriggerActionRegistry.Register((_, _) => hits1++);
+        TriggerHelper.Register(store1, b => b.OnEvent<DamageEvent>()
+            .When(TriggerConditions.HealthBelow(.5f))
+            .Then(new TriggerAction { actionId = action1 }));
+        Fire(store1, attacker1, unit1);
+        var root1 = new SystemRoot(store1);
+        root1.Add(new TriggerSystem());
+        root1.Update(new UpdateTick(.01f, .01f));
+        Check.That(hits1 == 1, "HealthBelow matches a low-health target");
+
+        // HasBuff
+        var store2 = new EntityStore();
+        var unit2 = Caster(store2);
+        var attacker2 = Caster(store2, 10);
+        BuffHelper.AddTimedBuff(store2, unit2, unit2, "cond:buff", AttributeHelper.Health,
+            ModifyType.Flat, 1f, 5f);
+        var hits2 = 0;
+        var action2 = TriggerActionRegistry.Register((_, _) => hits2++);
+        TriggerHelper.Register(store2, b => b.OnEvent<DamageEvent>()
+            .When(TriggerConditions.HasBuff("cond:buff"))
+            .Then(new TriggerAction { actionId = action2 }));
+        Fire(store2, attacker2, unit2);
+        var root2 = new SystemRoot(store2);
+        root2.Add(new TriggerSystem());
+        root2.Update(new UpdateTick(.01f, .01f));
+        Check.That(hits2 == 1, "HasBuff matches a buffed target");
+
+        // TargetIsDead
+        var store3 = new EntityStore();
+        var dead = store3.CreateEntity(new UnitLifeState
+        {
+            isAlive = false,
+            lifePhase = UnitLifecyclePhase.Death
+        });
+        var attacker3 = Caster(store3, 10);
+        var hits3 = 0;
+        var action3 = TriggerActionRegistry.Register((_, _) => hits3++);
+        TriggerHelper.Register(store3, b => b.OnEvent<DamageEvent>()
+            .When(TriggerConditions.TargetIsDead())
+            .Then(new TriggerAction { actionId = action3 }));
+        Fire(store3, attacker3, dead);
+        var root3 = new SystemRoot(store3);
+        root3.Add(new TriggerSystem());
+        root3.Update(new UpdateTick(.01f, .01f));
+        Check.That(hits3 == 1, "TargetIsDead matches a dead target");
+
+        // TargetIsAlive
+        var store4 = new EntityStore();
+        var alive = Caster(store4);
+        var attacker4 = Caster(store4, 10);
+        var hits4 = 0;
+        var action4 = TriggerActionRegistry.Register((_, _) => hits4++);
+        TriggerHelper.Register(store4, b => b.OnEvent<DamageEvent>()
+            .When(TriggerConditions.TargetIsAlive())
+            .Then(new TriggerAction { actionId = action4 }));
+        Fire(store4, attacker4, alive);
+        var root4 = new SystemRoot(store4);
+        root4.Add(new TriggerSystem());
+        root4.Update(new UpdateTick(.01f, .01f));
+        Check.That(hits4 == 1, "TargetIsAlive matches a living target");
+
+        // 注册校验：HasBuff 缺参数
+        var rejected = false;
+        try
+        {
+            TriggerHelper.Register(new EntityStore(), b => b.OnEvent<DamageEvent>()
+                .When(new TriggerCondition { conditionId = 4 }));
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Check.That(rejected, "HasBuff without buffId is rejected at registration");
+    }
+
+    /// <summary>TRIGGER：新增动作（移除 Buff/驱散/击杀/打断）在事件上下文下生效。</summary>
+    private static void TriggerActionLibrary()
+    {
+        static Entity Fire(EntityStore store, Entity source, Entity target)
+        {
+            return store.CreateEntity(
+                new DamageEvent { source = source, target = target },
+                new TriggerEventMarker
+                {
+                    eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                    source = source,
+                    target = target
+                });
+        }
+
+        // RemoveBuff
+        var store1 = new EntityStore();
+        var unit1 = Caster(store1);
+        var attacker1 = Caster(store1, 10);
+        BuffHelper.AddTimedBuff(store1, unit1, unit1, "action:buff", AttributeHelper.Health,
+            ModifyType.Flat, 1f, 5f);
+        TriggerHelper.Register(store1, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.RemoveBuff("action:buff")));
+        Fire(store1, attacker1, unit1);
+        var root1 = new SystemRoot(store1);
+        root1.Add(new TriggerSystem());
+        root1.Update(new UpdateTick(.01f, .01f));
+        Check.That(!BuffHelper.HasBuff(unit1, "action:buff"), "RemoveBuff removes the target buff");
+
+        // PurgeDebuffs
+        var store2 = new EntityStore();
+        var unit2 = Caster(store2);
+        var attacker2 = Caster(store2, 10);
+        BuffHelper.Stun(store2, unit2, attacker2, 5f);
+        TriggerHelper.Register(store2, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.PurgeDebuffs()));
+        Fire(store2, attacker2, unit2);
+        var root2 = new SystemRoot(store2);
+        root2.Add(new TriggerSystem());
+        root2.Update(new UpdateTick(.01f, .01f));
+        Check.That(!BuffHelper.HasBuff(unit2, "control:stun"), "PurgeDebuffs clears debuffs");
+
+        // Kill
+        var store3 = new EntityStore();
+        var victim = Caster(store3);
+        var attacker3 = Caster(store3, 10);
+        TriggerHelper.Register(store3, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.Kill()));
+        Fire(store3, attacker3, victim);
+        var root3 = new SystemRoot(store3);
+        root3.Add(new TriggerSystem());
+        root3.Update(new UpdateTick(.01f, .01f));
+        Check.That(victim.TryGetComponent<UnitLifeState>(out var deadState)
+            && !deadState.isAlive && deadState.lifePhase == UnitLifecyclePhase.Death,
+            "Kill moves the target into death");
+
+        // InterruptCast
+        var store4 = new EntityStore();
+        var caster4 = Caster(store4);
+        var attacker4 = Caster(store4, 10);
+        TriggerHelper.Register(store4, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.InterruptCast()));
+        Fire(store4, attacker4, caster4);
+        var root4 = new SystemRoot(store4);
+        root4.Add(new TriggerSystem());
+        root4.Update(new UpdateTick(.01f, .01f));
+        Check.That(caster4.Tags.Has<CastInterruptedTag>(), "InterruptCast marks the target interrupted");
+
+        // 注册校验：RemoveBuff 缺 buffId
+        var rejected = false;
+        try
+        {
+            TriggerHelper.Register(new EntityStore(), b => b.OnEvent<DamageEvent>()
+                .Then(new TriggerAction { actionId = 6 }));
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Check.That(rejected, "RemoveBuff without buffId is rejected at registration");
     }
 
     private sealed class ThemePanel : UIPanel

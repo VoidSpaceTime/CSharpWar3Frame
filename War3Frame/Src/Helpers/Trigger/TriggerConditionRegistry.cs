@@ -26,6 +26,16 @@ public static class TriggerConditionRegistry
         _names.Add(2, nameof(TargetIs));
         _handlers.Add(3, SourceIs);
         _names.Add(3, nameof(SourceIs));
+        _handlers.Add(4, HasBuff);
+        _names.Add(4, nameof(HasBuff));
+        _handlers.Add(5, HealthBelow);
+        _names.Add(5, nameof(HealthBelow));
+        _handlers.Add(6, HealthAbove);
+        _names.Add(6, nameof(HealthAbove));
+        _handlers.Add(7, TargetIsDead);
+        _names.Add(7, nameof(TargetIsDead));
+        _handlers.Add(8, TargetIsAlive);
+        _names.Add(8, nameof(TargetIsAlive));
     }
 
     /// <summary>注册自定义条件，返回分配的条件 id。</summary>
@@ -68,6 +78,52 @@ public static class TriggerConditionRegistry
         return GetE(c.paramE, 0) == GetEventSource(ctx);
     }
 
+    /// <summary>内置：事件目标身上存在指定 buffId。</summary>
+    private static bool HasBuff(TriggerContext ctx, TriggerCondition c)
+    {
+        var buffId = GetS(c.paramS, 0);
+        var target = GetEventTarget(ctx);
+        return !string.IsNullOrEmpty(buffId) && !target.IsNull && BuffHelper.HasBuff(target, buffId);
+    }
+
+    /// <summary>内置：事件目标生命百分比低于阈值（0..1）。</summary>
+    private static bool HealthBelow(TriggerContext ctx, TriggerCondition c)
+    {
+        return TryGetHealthPercent(GetEventTarget(ctx), out var percent) && percent < GetF(c.paramF, 0);
+    }
+
+    /// <summary>内置：事件目标生命百分比高于阈值（0..1）。</summary>
+    private static bool HealthAbove(TriggerContext ctx, TriggerCondition c)
+    {
+        return TryGetHealthPercent(GetEventTarget(ctx), out var percent) && percent > GetF(c.paramF, 0);
+    }
+
+    /// <summary>内置：事件目标已死亡。</summary>
+    private static bool TargetIsDead(TriggerContext ctx, TriggerCondition c)
+    {
+        _ = c;
+        return UnitHelper.IsDead(GetEventTarget(ctx));
+    }
+
+    /// <summary>内置：事件目标存活。</summary>
+    private static bool TargetIsAlive(TriggerContext ctx, TriggerCondition c)
+    {
+        _ = c;
+        var target = GetEventTarget(ctx);
+        return !target.IsNull && UnitHelper.IsAlive(target);
+    }
+
+    private static bool TryGetHealthPercent(Entity unit, out float percent)
+    {
+        percent = 0f;
+        if (unit.IsNull || !AttributeHelper.TryGetAttr(unit, AttributeHelper.Health, out var attr)
+            || !attr.TryGetComponent<AttrValue>(out var value) || value.finalValue <= 0f)
+            return false;
+
+        percent = value.current / value.finalValue;
+        return true;
+    }
+
     /// <summary>从事件实体提取目标单位（按事件类型读取对应组件字段）。</summary>
     internal static Entity GetEventTarget(TriggerContext ctx)
     {
@@ -82,4 +138,5 @@ public static class TriggerConditionRegistry
 
     private static float GetF(float[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : 0f;
     private static Entity GetE(Entity[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] : default;
+    private static string GetS(string[]? arr, int idx) => arr != null && idx < arr.Length ? arr[idx] ?? string.Empty : string.Empty;
 }

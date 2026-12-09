@@ -20,6 +20,26 @@ public static class TriggerConditions
     public static TriggerCondition SourceIs(Entity unit)
         => new() { conditionId = 3, paramE = new[] { unit } };
 
+    /// <summary>事件目标身上存在指定 Buff。</summary>
+    public static TriggerCondition HasBuff(string buffId)
+        => new() { conditionId = 4, paramS = new[] { buffId } };
+
+    /// <summary>事件目标生命百分比低于阈值（0..1）。</summary>
+    public static TriggerCondition HealthBelow(float percent)
+        => new() { conditionId = 5, paramF = new[] { percent } };
+
+    /// <summary>事件目标生命百分比高于阈值（0..1）。</summary>
+    public static TriggerCondition HealthAbove(float percent)
+        => new() { conditionId = 6, paramF = new[] { percent } };
+
+    /// <summary>事件目标已死亡。</summary>
+    public static TriggerCondition TargetIsDead()
+        => new() { conditionId = 7 };
+
+    /// <summary>事件目标存活。</summary>
+    public static TriggerCondition TargetIsAlive()
+        => new() { conditionId = 8 };
+
     /// <summary>取反一个条件。</summary>
     public static TriggerCondition Not(TriggerCondition condition)
     {
@@ -60,6 +80,22 @@ public static class TriggerActions
             paramE = new[] { ability, targetUnit },
             paramF = new[] { targetX, targetY },
         };
+
+    /// <summary>移除事件目标身上指定 Buff。</summary>
+    public static TriggerAction RemoveBuff(string buffId)
+        => new() { actionId = 6, paramS = new[] { buffId } };
+
+    /// <summary>清除事件目标全部减益 Buff。</summary>
+    public static TriggerAction PurgeDebuffs()
+        => new() { actionId = 7 };
+
+    /// <summary>击杀事件目标（只推进 ECS 生命状态）。</summary>
+    public static TriggerAction Kill()
+        => new() { actionId = 8 };
+
+    /// <summary>打断事件目标当前施法或吟唱。</summary>
+    public static TriggerAction InterruptCast()
+        => new() { actionId = 9 };
 }
 
 /// <summary>

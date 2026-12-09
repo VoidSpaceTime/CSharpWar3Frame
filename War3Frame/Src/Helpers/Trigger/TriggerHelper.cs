@@ -61,6 +61,10 @@ public static class TriggerHelper
                 throw new ArgumentException("DamageGreater 需要 paramF[0]=伤害阈值");
             case 2 or 3 when (condition.paramE?.Length ?? 0) < 1:
                 throw new ArgumentException("TargetIs / SourceIs 需要 paramE[0]=单位");
+            case 4 when (condition.paramS?.Length ?? 0) < 1:
+                throw new ArgumentException("HasBuff 需要 paramS[0]=buffId");
+            case 5 or 6 when (condition.paramF?.Length ?? 0) < 1:
+                throw new ArgumentException("HealthBelow / HealthAbove 需要 paramF[0]=生命百分比");
         }
     }
 
@@ -77,6 +81,8 @@ public static class TriggerHelper
                 throw new ArgumentException("BuffApply 需要 paramS[0]=buffId 与 paramF[0..3]=属性/修改方式/数值/时长");
             case 4 when (action.paramF?.Length ?? 0) < 2:
                 throw new ArgumentException("Move 需要 paramF[0..1]=目标坐标");
+            case 6 when (action.paramS?.Length ?? 0) < 1:
+                throw new ArgumentException("RemoveBuff 需要 paramS[0]=buffId");
             case 5 when (action.paramE?.Length ?? 0) < 1:
                 throw new ArgumentException("Cast 需要 paramE[0]=技能实体");
         }

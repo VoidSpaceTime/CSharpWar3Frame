@@ -84,7 +84,7 @@ public static class UnitHelper
     /// source 为击杀者（无击杀者的环境/脚本死亡传 default）；已死或无生命周期返回 false 且不广播。
     /// 移除单位请用 RemoveUnit（不广播死亡事件），勿用本方法当删除手段。
     /// </summary>
-    public static bool KillUnit(Entity unit, Entity source = default)
+    public static bool KillUnit(Entity unit, Entity source = default, int chainDepth = 0)
     {
         if (unit.IsNull)
             return false;
@@ -117,7 +117,8 @@ public static class UnitHelper
         {
             eventTypeId = EventTypeRegistry.Get<UnitDiedEvent>(),
             source = source,
-            target = unit
+            target = unit,
+            chainDepth = chainDepth
         });
         return true;
     }

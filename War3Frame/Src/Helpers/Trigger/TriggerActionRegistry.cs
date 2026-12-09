@@ -31,6 +31,14 @@ public static class TriggerActionRegistry
         _names.Add(4, nameof(Move));
         _handlers.Add(5, Cast);
         _names.Add(5, nameof(Cast));
+        _handlers.Add(6, RemoveBuff);
+        _names.Add(6, nameof(RemoveBuff));
+        _handlers.Add(7, PurgeDebuffs);
+        _names.Add(7, nameof(PurgeDebuffs));
+        _handlers.Add(8, Kill);
+        _names.Add(8, nameof(Kill));
+        _handlers.Add(9, InterruptCast);
+        _names.Add(9, nameof(InterruptCast));
     }
 
     /// <summary>注册自定义动作，返回分配的动作 id。</summary>
@@ -157,6 +165,50 @@ public static class TriggerActionRegistry
             targetX = GetF(a.paramF, 0),
             targetY = GetF(a.paramF, 1)
         });
+    }
+
+    /// <summary>内置：移除事件目标身上指定 buffId（paramS[0]），只改 ECS 状态。</summary>
+    private static void RemoveBuff(TriggerContext ctx, TriggerAction a)
+    {
+        var target = TriggerConditionRegistry.GetEventTarget(ctx);
+        var buffId = GetS(a.paramS, 0);
+        if (target.IsNull || string.IsNullOrEmpty(buffId))
+            return;
+
+        BuffHelper.RemoveBuff(target, buffId);
+    }
+
+    /// <summary>内置：清除事件目标全部减益 buff。</summary>
+    private static void PurgeDebuffs(TriggerContext ctx, TriggerAction a)
+    {
+        _ = a;
+        var target = TriggerConditionRegistry.GetEventTarget(ctx);
+        if (target.IsNull)
+            return;
+
+        BuffHelper.PurgeDebuffs(ctx.Store, target);
+    }
+
+    /// <summary>内置：击杀事件目标；只推进 ECS 生命状态，原生移除由生命周期系统执行。</summary>
+    private static void Kill(TriggerContext ctx, TriggerAction a)
+    {
+        _ = a;
+        var target = TriggerConditionRegistry.GetEventTarget(ctx);
+        if (target.IsNull)
+            return;
+
+        UnitHelper.KillUnit(target, TriggerConditionRegistry.GetEventSource(ctx), NextDepth(ctx));
+    }
+
+    /// <summary>内置：打断事件目标施法/吟唱，挂 CastInterruptedTag 由施法系统收尾。</summary>
+    private static void InterruptCast(TriggerContext ctx, TriggerAction a)
+    {
+        _ = a;
+        var target = TriggerConditionRegistry.GetEventTarget(ctx);
+        if (target.IsNull)
+            return;
+
+        target.AddTag<CastInterruptedTag>();
     }
 
     /// <summary>下一跳链深 = 当前事件链深 + 1，供动作创建的请求实体携带。</summary>
