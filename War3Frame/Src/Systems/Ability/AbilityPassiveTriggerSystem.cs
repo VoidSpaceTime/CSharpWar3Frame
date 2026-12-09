@@ -10,7 +10,7 @@ namespace War3Frame.Src.Systems;
 internal static class AbilityPassiveTriggers
 {
     /// <summary>对拥有者的全部技能触发指定被动行为；死亡拥有者不再触发。</summary>
-    public static void Trigger(Entity owner, Entity targetUnit, AbilityBehaviorTrigger trigger)
+    public static void Trigger(Entity owner, Entity targetUnit, AbilityBehaviorTrigger trigger, int chainDepth = 0)
     {
         if (owner.IsNull || UnitHelper.IsDead(owner))
             return;
@@ -21,8 +21,14 @@ internal static class AbilityPassiveTriggers
             if (ability.IsNull || !ability.HasComponent<AbilitySpecData>())
                 continue;
 
-            AbilityEffectHelper.TriggerBehaviorEffect(owner, ability, trigger, targetUnit);
+            AbilityEffectHelper.TriggerBehaviorEffect(owner, ability, trigger, targetUnit, chainDepth: chainDepth);
         }
+    }
+
+    /// <summary>读取事件标记中的链深；无标记视为 0。</summary>
+    public static int DepthOf(Entity eventEntity)
+    {
+        return eventEntity.TryGetComponent<TriggerEventMarker>(out var marker) ? marker.chainDepth : 0;
     }
 }
 
@@ -30,26 +36,30 @@ internal static class AbilityPassiveTriggers
 [SystemRegister(SystemKind.Interval, 130)]
 public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
 {
-    private readonly List<(Entity Source, Entity Target, DamageSrc SourceKind)> _pending = new();
+    private readonly List<(Entity Source, Entity Target, DamageSrc SourceKind, int Depth)> _pending = new();
 
     protected override void OnUpdate()
     {
         _pending.Clear();
         Query.ForEachEntity((ref DamageEvent damage, Entity entity) =>
         {
-            _pending.Add((damage.source, damage.target, damage.damage.damageSrc));
+            _pending.Add((damage.source, damage.target, damage.damage.damageSrc,
+                AbilityPassiveTriggers.DepthOf(entity)));
         });
 
-        foreach (var (source, target, sourceKind) in _pending)
+        foreach (var (source, target, sourceKind, depth) in _pending)
         {
+            if (depth > TriggerChainRules.MaxDepth)
+                continue;
+
             if (!target.IsNull)
-                AbilityPassiveTriggers.Trigger(target, source, AbilityBehaviorTrigger.OnOwnerDamaged);
+                AbilityPassiveTriggers.Trigger(target, source, AbilityBehaviorTrigger.OnOwnerDamaged, depth + 1);
 
             if (!source.IsNull)
             {
-                AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnOwnerDealDamage);
+                AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnOwnerDealDamage, depth + 1);
                 if (sourceKind is DamageSrc.Melee or DamageSrc.Ranged)
-                    AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnHit);
+                    AbilityPassiveTriggers.Trigger(source, target, AbilityBehaviorTrigger.OnHit, depth + 1);
             }
         }
     }
@@ -59,20 +69,22 @@ public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
 [SystemRegister(SystemKind.Interval, 130)]
 public class AbilityPassiveDeathSystem : QuerySystem<UnitDiedEvent>
 {
-    private readonly List<(Entity Unit, Entity Source)> _pending = new();
+    private readonly List<(Entity Unit, Entity Source, int Depth)> _pending = new();
 
     protected override void OnUpdate()
     {
         _pending.Clear();
         Query.ForEachEntity((ref UnitDiedEvent died, Entity entity) =>
         {
-            _pending.Add((died.unit, died.source));
+            _pending.Add((died.unit, died.source, AbilityPassiveTriggers.DepthOf(entity)));
         });
 
-        foreach (var (unit, source) in _pending)
+        foreach (var (unit, source, depth) in _pending)
         {
-            if (!unit.IsNull)
-                AbilityPassiveTriggers.Trigger(unit, source, AbilityBehaviorTrigger.OnDeath);
+            if (unit.IsNull || depth > TriggerChainRules.MaxDepth)
+                continue;
+
+            AbilityPassiveTriggers.Trigger(unit, source, AbilityBehaviorTrigger.OnDeath, depth + 1);
         }
     }
 }

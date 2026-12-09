@@ -89,6 +89,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "PROJECTILE-template-visual-cloned", ProjectileTemplateVisualIsCloned));
         tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
         tests.Add(new(Group, "ABILITY-passive-other-triggers", AbilityPassiveOtherTriggers));
+        tests.Add(new(Group, "ABILITY-passive-chain-depth", AbilityPassiveChainDepth));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1954,6 +1955,75 @@ internal static class RuntimeCorrectnessRegression
         Check.That(periodicStore.Query<HealEffectData>().Count == 0, "periodic does not fire early");
         periodicRoot.Update(new UpdateTick(.6f, 1.2f));
         Check.That(periodicStore.Query<HealEffectData>().Count == 1, "periodic fires after the interval");
+    }
+
+    /// <summary>ABILITY：被动链深随效果/请求/事件传递，超过上限不再触发。</summary>
+    private static void AbilityPassiveChainDepth()
+    {
+        var store = new EntityStore();
+        var attacker = Caster(store, 10);
+        var victim = Caster(store);
+        var ability = store.CreateEntity();
+        AbilitySpecBuilder.Create("passive:chain")
+            .OnOwnerDamaged(e => e.Damage(EffectValueSpec.Constant(10f)))
+            .BuildTo(ability, 1);
+        ability.AddComponent(new AbilityOwner(victim));
+
+        var passiveRoot = new SystemRoot(store);
+        passiveRoot.Add(new AbilityPassiveTriggerSystem());
+
+        var capped = store.CreateEntity(
+            new DamageEvent
+            {
+                source = attacker,
+                target = victim,
+                damage = new DamageBase { damage = 1f, damageSrc = DamageSrc.Skill }
+            },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = attacker,
+                target = victim,
+                chainDepth = TriggerChainRules.MaxDepth + 1
+            });
+        passiveRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(store.Query<DamageEffectData>().Count == 0,
+            "events beyond the chain cap do not fire passives");
+
+        var fired = store.CreateEntity(
+            new DamageEvent
+            {
+                source = attacker,
+                target = victim,
+                damage = new DamageBase { damage = 1f, damageSrc = DamageSrc.Skill }
+            },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = attacker,
+                target = victim,
+                chainDepth = 3
+            });
+        passiveRoot.Update(new UpdateTick(.01f, .02f));
+        Check.That(store.Query<DamageEffectData>().Count == 1, "an event below the cap fires the passive");
+
+        var effectDepth = -1;
+        store.Query<DamageEffectData>().ForEachEntity((ref DamageEffectData _, Entity entity) =>
+            effectDepth = entity.GetComponent<TriggerChain>().depth);
+        Check.That(effectDepth == 4, "the passive effect carries parent depth + 1");
+
+        var pipeline = new SystemRoot(store);
+        pipeline.Add(new DamageEffectSystem());
+        pipeline.Add(new DamageResolveSystem());
+        pipeline.Update(new UpdateTick(.01f, .03f));
+
+        var depthFour = 0;
+        store.Query<DamageEvent>().ForEachEntity((ref DamageEvent _, Entity entity) =>
+        {
+            if (entity.TryGetComponent<TriggerEventMarker>(out var marker) && marker.chainDepth == 4)
+                depthFour++;
+        });
+        Check.That(depthFour == 1, "the resolved damage event keeps the chain depth");
     }
 
     private sealed class ThemePanel : UIPanel

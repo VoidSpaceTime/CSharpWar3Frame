@@ -161,14 +161,16 @@ public static class AbilityEffectHelper
     /// </summary>
     public static bool TriggerBehaviorEffect(Entity owner, Entity ability, AbilityBehaviorTrigger trigger,
         Entity targetUnit = default, float targetX = 0f, float targetY = 0f,
-        ItemCastOrigin itemOrigin = default)
+        ItemCastOrigin itemOrigin = default, int chainDepth = 0)
     {
         if (!TryGetBehaviorEffect(ability, trigger, out var effect))
             return false;
 
         var previous = GetCurrentEffectSpec(ability, out var hadPrevious);
         AbilityHelper.SetEffectSpec(ability, effect);
-        CreateEffectEntity(owner, ability, targetUnit, targetX, targetY, itemOrigin);
+        var effectEntity = CreateEffectEntity(owner, ability, targetUnit, targetX, targetY, itemOrigin);
+        if (chainDepth > 0)
+            effectEntity.AddComponent(new Src.Components.TriggerChain { depth = chainDepth });
         RestoreEffectSpec(ability, previous, hadPrevious);
         return true;
     }

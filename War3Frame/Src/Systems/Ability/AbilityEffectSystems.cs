@@ -974,7 +974,7 @@ public class DamageEffectSystem : QuerySystem<DamageEffectData, EffectSource, Ef
                 source = source.caster,
                 target = target.targetUnit
             }
-        });
+        }, new TriggerChain { depth = TriggerChainRules.DepthOf(effectEntity) });
 
         EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(DamageEffectData));
     }
@@ -1043,7 +1043,7 @@ public class HealEffectSystem : QuerySystem<HealEffectData, EffectSource, Effect
             source = source.caster,
             target = target.targetUnit,
             amount = amount
-        });
+        }, new TriggerChain { depth = TriggerChainRules.DepthOf(effectEntity) });
 
         EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(HealEffectData));
     }
@@ -1127,7 +1127,7 @@ public class BuffEffectSystem : QuerySystem<ApplyBuffData, EffectSource, EffectT
             tickValue = buffData.tickValue,
             tags = buffData.tags,
             kind = buffData.kind
-        });
+        }, new TriggerChain { depth = TriggerChainRules.DepthOf(effectEntity) });
 
         EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(ApplyBuffData));
     }
