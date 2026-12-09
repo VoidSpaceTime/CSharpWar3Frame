@@ -62,7 +62,7 @@ public sealed class SystemGenerator : IIncrementalGenerator
             }
             output.Append("        Root.Add(new ").Append(entry.Type).Append(entry.Kind == 1 ? "(), 0f);\n" : "());\n");
         }
-        output.Append("    }\n}\n");
+        output.Append("    }\n}\npublic static class GeneratedSystemRegistrationMarker { }\n");
         if (isRuntime) context.AddSource("Game.SystemRegistration.g.cs", SourceText.From(output.ToString(), Encoding.UTF8));
     }
 }

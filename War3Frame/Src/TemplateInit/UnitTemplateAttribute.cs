@@ -32,6 +32,8 @@ public static partial class UnitTemplate
     public static void Initialize()
     {
         if (_initialized) return;
+        // 编译期护栏：模板生成器未产出时类型不存在，构建直接失败。
+        _ = typeof(GeneratedTemplateRegistrationMarker);
         // Call auto-generated registration method
         RegisterGenerated();
         _initialized = true;

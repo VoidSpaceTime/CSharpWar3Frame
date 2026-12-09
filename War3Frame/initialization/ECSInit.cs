@@ -23,6 +23,9 @@ public static partial class Game
 
     public static void ECSInit()
     {
+        // 编译期护栏：生成器未产出时这些类型不存在，构建直接失败而不是静默空注册。
+        _ = typeof(GeneratedSystemRegistrationMarker);
+        _ = typeof(GeneratedSchemaRegistrationMarker);
         // NativeAOT 无法靠反射解析组件类型索引；必须在任何 QuerySystem<T> 构造前完成注册与 schema 初始化。
         if (!RuntimeFeature.IsDynamicCodeSupported && !_schemaCreated)
         {

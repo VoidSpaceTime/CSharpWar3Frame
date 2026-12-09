@@ -87,7 +87,7 @@ public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
             AppendRegistrations(output, entries);
             // schema 全局只能创建一次，统一由框架侧收尾。
             output.Append("        aot.CreateSchema();\n");
-            output.Append("    }\n}\n");
+            output.Append("    }\n}\npublic static class GeneratedSchemaRegistrationMarker { }\n");
             context.AddSource("Game.SchemaRegistration.g.cs", SourceText.From(output.ToString(), Encoding.UTF8));
             return;
         }
