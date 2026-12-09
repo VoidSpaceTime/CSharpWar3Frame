@@ -16,6 +16,12 @@ public partial class CommandManager
     internal async Task<bool> ExecuteAsync(ProcessRequest request, CancellationToken cancellationToken = default)
     {
         var result = await ProcessRunner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        if (result.Canceled)
+        {
+            Log.Warning("{Tool} 已取消", request.FileName);
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(result.Output)) Log.Debug("{Output}", result.Output);
         if (!result.Success) Log.Error("{Tool} 失败，exit={ExitCode}: {Error}", request.FileName, result.ExitCode, result.Error);
         else if (!string.IsNullOrWhiteSpace(result.Error)) Log.Warning("{Error}", result.Error);

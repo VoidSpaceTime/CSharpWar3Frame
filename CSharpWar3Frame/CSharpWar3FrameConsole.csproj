@@ -34,7 +34,7 @@
 
     <ItemGroup>
         <None Update="appsettings.yml">
-            <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
     </ItemGroup>
 

@@ -24,12 +24,12 @@ namespace CSharpWar3FrameConsole
             // --- 互斥参数组 ---
 
             // 选项 A: -b / --build (归属于 "DebugSet" 组)
-            [Option('b', "build", SetName = "DebugSet", HelpText = "构建项目 (Debug模式)")]
+            [Option('b', "build", SetName = "DebugSet", HelpText = "构建并运行项目（JIT 模式）")]
             public bool BuildDebug { get; set; }
 
             // 选项 B: -r / --release (归属于 "ReleaseSet" 组)
             // 这里的 SetName 必须和上面不同，解析器才会认为它们是互斥的
-            [Option('r', "release", SetName = "ReleaseSet", HelpText = "构建项目 (Release模式)")]
+            [Option('r', "release", SetName = "ReleaseSet", HelpText = "构建并运行项目（AOT/Release 模式）")]
             public bool BuildRelease { get; set; }
 
             // --- 通用参数 (不设置 SetName，则两个组都能用) ---
@@ -80,16 +80,27 @@ namespace CSharpWar3FrameConsole
             Console.InputEncoding = System.Text.Encoding.UTF8;
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             ApplicationBuilderExtensions.LogRegister();
+            using var cancellation = new CancellationTokenSource();
+            var interrupted = false;
+            Console.CancelKeyPress += (_, e) =>
+            {
+                if (interrupted)
+                    return;
+                interrupted = true;
+                e.Cancel = true;
+                Log.Warning("收到中断，正在清理当前构建...");
+                cancellation.Cancel();
+            };
             try
             {
                 if (!ApplicationBuilderExtensions.ConfigLoad(out var config)) return 1;
                 return await Parser.Default.ParseArguments<RunOptions, WeOptions, NewOptions, MultiOptions>(args)
                     .MapResult(
                         async (RunOptions options) => await new CommandManager(config, options.ProjectName, options.CurrentBuildMode)
-                            .Run(options.CacheBuild, options.NoRunTests) ? 0 : 1,
+                            .Run(options.CacheBuild, options.NoRunTests, cancellation.Token) ? 0 : 1,
                         (WeOptions options) => Task.FromResult(new CommandManager(config, options.ProjectName).WE() ? 0 : 1),
                         (NewOptions options) => Task.FromResult(new CommandManager(config, options.ProjectName).New() ? 0 : 1),
-                        async (MultiOptions options) => await new CommandManager(config, "").LaunchAdditionalAsync(options.Count) ? 0 : 1,
+                        async (MultiOptions options) => await new CommandManager(config, "").LaunchAdditionalAsync(options.Count, cancellationToken: cancellation.Token) ? 0 : 1,
                         errors => Task.FromResult(errors.Any(e => e is HelpRequestedError or HelpVerbRequestedError or VersionRequestedError) ? 0 : 1));
             }
             catch (Exception exception)

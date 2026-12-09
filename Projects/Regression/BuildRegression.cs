@@ -37,6 +37,7 @@ internal static class BuildRegression
         tests.Add(new("build", "bridge-template-release-crt", BridgeTemplateReleaseCrt));
         tests.Add(new("build", "platform-independent-properties", PlatformIndependentProperties));
         tests.Add(new("build", "publish-literal-paths", PublishLiteralPaths));
+        tests.Add(new("build", "run-honors-cancellation", RunHonorsCancellation));
     }
 
     /// <summary>用生产参数实际发布，验证字面路径、资源清单与缓存重建。</summary>
@@ -524,6 +525,18 @@ internal static class BuildRegression
         fixture.Manager.ClientProcessIds = _ => null;
         fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(42704, "", ""); });
         Check.That(await fixture.Manager.LaunchAdditionalAsync(1) && calls == 1, "unverifiable probe does not fail the launch");
+    }
+
+    private static async Task RunHonorsCancellation()
+    {
+        using var fixture = new Fixture();
+        var calls = 0;
+        fixture.Manager.ProcessRunner = new FakeRunner(_ => { calls++; return new(0, "", ""); });
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        var result = await fixture.Manager.Run(false, true, cancellation.Token);
+        Check.That(!result && calls == 0, "a canceled run starts no child process and reports failure");
     }
 
     private static async Task AssetCompilation()

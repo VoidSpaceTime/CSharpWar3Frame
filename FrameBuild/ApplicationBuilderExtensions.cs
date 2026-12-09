@@ -60,8 +60,8 @@ public static class ApplicationBuilderExtensions
 # Warcraft 3 client file path
 war3: ""D:/Game/war3/war3Dev""
 
-# 框架根目录（设置空则自动定为exe工具执行所在目录）
-# Framework root directory (set empty to automatically specify the directory where the exe tool is executed)
+# 框架根目录（必填，指向包含 Vendor/Projects 的仓库根目录）
+# Framework root directory (required; points to the repository root containing Vendor/Projects)
 pwd: ""G:/CSharp/CSharpWar3Frame""
 
 # WE工具目录
