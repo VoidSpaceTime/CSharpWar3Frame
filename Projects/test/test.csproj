@@ -12,10 +12,6 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
-    <PropertyGroup Condition="'$(PublishAot)' == 'true'">
-        <DefineConstants>$(DefineConstants);WAR3FRAME_NATIVE_AOT</DefineConstants>
-    </PropertyGroup>
-
     <ItemGroup>
         <Folder Include="Library\"/>
         <Folder Include="Scripts\Setup\"/>

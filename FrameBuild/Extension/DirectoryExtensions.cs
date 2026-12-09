@@ -71,18 +71,4 @@ public static class DirectoryExtensions
         => string.Equals(path, directory, StringComparison.OrdinalIgnoreCase)
            || path.StartsWith(Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar,
                StringComparison.OrdinalIgnoreCase);
-    // helper: 在起始目录向上查找相对文件（返回找到的完整路径或 null）
-
-    public static string FindFileUpwards(string startDir, int maxLevels)
-    {
-        var dir = new DirectoryInfo(startDir);
-        for (var i = 0; i <= maxLevels && dir != null; i++)
-        {
-            var candidate = dir.FullName;
-            dir = dir.Parent;
-        }
-
-        if (dir is null) return string.Empty;
-        return dir.FullName;
-    }
 }
