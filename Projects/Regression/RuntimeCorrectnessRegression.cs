@@ -87,6 +87,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "SYNC-module-hardening", SyncModuleHardening));
         tests.Add(new(Group, "SYNC-consume-before-native-defers", SyncConsumeBeforeNativeDefers));
         tests.Add(new(Group, "PROJECTILE-template-visual-cloned", ProjectileTemplateVisualIsCloned));
+        tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1840,6 +1841,42 @@ internal static class RuntimeCorrectnessRegression
         Check.That(visualBase.model == "template.mdl" && Math.Abs(visualBase.sizeScale - 2f) < .001f,
             "cloned visual copies the template appearance");
         Check.That(!template.IsNull, "the template entity is preserved");
+    }
+
+    /// <summary>ABILITY：伤害事实触发拥有者的 OnOwnerDamaged / OnOwnerDealDamage 行为。</summary>
+    private static void AbilityPassiveDamageTriggers()
+    {
+        var store = new EntityStore();
+        var attacker = Caster(store, 10);
+        var victim = Caster(store);
+
+        var victimAbility = store.CreateEntity();
+        AbilitySpecBuilder.Create("passive:damaged")
+            .OnOwnerDamaged(e => e.Heal(EffectValueSpec.Constant(5f)))
+            .BuildTo(victimAbility, 1);
+        victimAbility.AddComponent(new AbilityOwner(victim));
+
+        var attackerAbility = store.CreateEntity();
+        AbilitySpecBuilder.Create("passive:deal")
+            .OnOwnerDealDamage(e => e.Heal(EffectValueSpec.Constant(3f)))
+            .BuildTo(attackerAbility, 1);
+        attackerAbility.AddComponent(new AbilityOwner(attacker));
+
+        store.CreateEntity(new DamageEvent { source = attacker, target = victim });
+
+        var root = new SystemRoot(store);
+        root.Add(new AbilityPassiveTriggerSystem());
+        root.Update(new UpdateTick(.01f, .01f));
+
+        Check.That(store.Query<HealEffectData>().Count == 2,
+            "both passive behaviors create their effect chains");
+
+        var targets = new HashSet<int>();
+        store.Query<EffectTargetInfo>().ForEachEntity((ref EffectTargetInfo target, Entity _) =>
+            targets.Add(target.targetUnit.Id));
+
+        Check.That(targets.Contains(attacker.Id) && targets.Contains(victim.Id),
+            "damaged behavior targets the attacker and dealt behavior targets the victim");
     }
 
     private sealed class ThemePanel : UIPanel

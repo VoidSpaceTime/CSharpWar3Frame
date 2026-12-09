@@ -202,6 +202,22 @@ public sealed class AbilitySpecBuilder
     }
 
     /// <summary>
+    /// 添加拥有者受到伤害时触发的效果链（目标为伤害来源）。
+    /// </summary>
+    public AbilitySpecBuilder OnOwnerDamaged(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnOwnerDamaged, configure);
+    }
+
+    /// <summary>
+    /// 添加拥有者造成伤害时触发的效果链（目标为被伤害单位）。
+    /// </summary>
+    public AbilitySpecBuilder OnOwnerDealDamage(Func<EffectChainBuilder, EffectChainBuilder> configure)
+    {
+        return AddEffectBehavior(AbilityBehaviorTrigger.OnOwnerDealDamage, configure);
+    }
+
+    /// <summary>
     /// 构建完整技能规格数据。
     /// </summary>
     public AbilitySpec Build()

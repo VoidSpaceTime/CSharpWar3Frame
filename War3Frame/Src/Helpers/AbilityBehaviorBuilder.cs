@@ -61,6 +61,22 @@ public sealed class AbilityBehaviorBuilder
     }
 
     /// <summary>
+    /// 创建技能拥有者受到伤害时触发的行为配置；效果目标为伤害来源。
+    /// </summary>
+    public static AbilityBehaviorBuilder OnOwnerDamaged()
+    {
+        return new AbilityBehaviorBuilder(AbilityBehaviorTrigger.OnOwnerDamaged);
+    }
+
+    /// <summary>
+    /// 创建技能拥有者造成伤害时触发的行为配置；效果目标为被伤害单位。
+    /// </summary>
+    public static AbilityBehaviorBuilder OnOwnerDealDamage()
+    {
+        return new AbilityBehaviorBuilder(AbilityBehaviorTrigger.OnOwnerDealDamage);
+    }
+
+    /// <summary>
     /// 设置该行为触发后要执行的技能效果规格。
     /// </summary>
     public AbilityBehaviorBuilder Do(Func<EffectChainBuilder, EffectChainBuilder> configure)
