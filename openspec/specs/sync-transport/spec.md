@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change resolve-sync-batching. Update Purpose after archive.
+定义同步发送的批量入队、按 prefix 限流与长度上限，以及接收端多消息拆分规则；保证高频同步消息不触发原生发送限制，同时保持 `AsyncHelper` / `SyncHelper` 公开 API 不变。
 
 ## Requirements
 
