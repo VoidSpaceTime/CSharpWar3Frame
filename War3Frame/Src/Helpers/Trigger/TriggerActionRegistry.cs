@@ -205,7 +205,7 @@ public static class TriggerActionRegistry
     {
         _ = a;
         var target = TriggerConditionRegistry.GetEventTarget(ctx);
-        if (target.IsNull)
+        if (target.IsNull || !target.HasComponent<CastState>())
             return;
 
         target.AddTag<CastInterruptedTag>();

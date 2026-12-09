@@ -91,6 +91,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
         tests.Add(new(Group, "ABILITY-passive-other-triggers", AbilityPassiveOtherTriggers));
         tests.Add(new(Group, "ABILITY-passive-chain-depth", AbilityPassiveChainDepth));
+        tests.Add(new(Group, "ABILITY-interrupt-tag-lifetime", InterruptTagLifetime));
         tests.Add(new(Group, "TRIGGER-condition-library", TriggerConditionLibrary));
         tests.Add(new(Group, "TRIGGER-action-library", TriggerActionLibrary));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
@@ -2187,6 +2188,13 @@ internal static class RuntimeCorrectnessRegression
         var store4 = new EntityStore();
         var caster4 = Caster(store4);
         var attacker4 = Caster(store4, 10);
+        var interruptedAbility = Ability(store4, "action:interrupt", range: 1000, castPoint: 1);
+        caster4.AddComponent(new CastState
+        {
+            phase = CastPhase.Casting,
+            ability = interruptedAbility,
+            timer = 1f
+        });
         TriggerHelper.Register(store4, b => b.OnEvent<DamageEvent>()
             .Then(TriggerActions.InterruptCast()));
         Fire(store4, attacker4, caster4);
@@ -2274,6 +2282,66 @@ internal static class RuntimeCorrectnessRegression
         Check.That(rejected, "raw message containing the batch separator is rejected");
 
         SyncHelper.ResetForTests();
+    }
+
+    /// <summary>ABILITY：打断标签只作用于施法中的单位，空闲期残留不阻断新施法。</summary>
+    private static void InterruptTagLifetime()
+    {
+        // 空闲单位残留打断标签：新施法应清除标签并正常进入前摇。
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = Ability(store, "interrupt-tag", range: 1000, castPoint: 5);
+        unit.AddTag<CastInterruptedTag>();
+        var root = CastRoot(store);
+        unit.AddComponent(new CastRequest { ability = ability });
+        root.Update(new UpdateTick(.05f, .05f));
+        Check.That(unit.HasComponent<CastState>() && !unit.Tags.Has<CastInterruptedTag>(),
+            "a stale interrupt tag does not block a new cast");
+
+        // 空闲单位不会被 InterruptCast 动作打上标签。
+        var idleStore = new EntityStore();
+        var idle = Caster(idleStore);
+        var attacker = Caster(idleStore, 10);
+        TriggerHelper.Register(idleStore, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.InterruptCast()));
+        idleStore.CreateEntity(
+            new DamageEvent { source = attacker, target = idle },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = attacker,
+                target = idle
+            });
+        var idleRoot = new SystemRoot(idleStore);
+        idleRoot.Add(new TriggerSystem());
+        idleRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(!idle.Tags.Has<CastInterruptedTag>(), "InterruptCast ignores an idle target");
+
+        // 施法中的单位会被 InterruptCast 动作打上标签。
+        var castStore = new EntityStore();
+        var caster = Caster(castStore);
+        var castAttacker = Caster(castStore, 10);
+        var castAbility = Ability(castStore, "interrupt-active", range: 1000, castPoint: 5);
+        caster.AddComponent(new CastState
+        {
+            phase = CastPhase.Casting,
+            ability = castAbility,
+            timer = 1f
+        });
+        TriggerHelper.Register(castStore, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.InterruptCast()));
+        castStore.CreateEntity(
+            new DamageEvent { source = castAttacker, target = caster },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = castAttacker,
+                target = caster
+            });
+        var castRoot = new SystemRoot(castStore);
+        castRoot.Add(new TriggerSystem());
+        castRoot.Update(new UpdateTick(.01f, .01f));
+        Check.That(caster.Tags.Has<CastInterruptedTag>(), "InterruptCast tags a casting target");
     }
 
     private sealed class ThemePanel : UIPanel

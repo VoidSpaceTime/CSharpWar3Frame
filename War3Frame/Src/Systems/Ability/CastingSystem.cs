@@ -50,6 +50,9 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
         }
 
         // 新的有效请求打断当前施法（War3 新命令语义），避免旧技能卡在非 Ready 状态。
+        // 先清除空闲期残留的打断意图，避免旧标签立即打断本次新施法。
+        unit.RemoveTag<CastInterruptedTag>();
+
         if (unit.TryGetComponent<CastState>(out var current))
         {
             CastInterruption.End(unit, current);
