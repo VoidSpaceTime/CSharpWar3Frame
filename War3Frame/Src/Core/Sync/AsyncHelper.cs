@@ -24,7 +24,8 @@ public static class AsyncHelper
     /// <param name="data">已编码的数据字符串</param>
     public static void Send(string prefix, string data)
     {
-        DzApi.DzSyncData(prefix, data);
+        // 入队后由 SyncFlushSystem 在下一次系统更新合并发送；同帧多次发送只产生一条同步载荷。
+        SyncHelper.Enqueue(prefix, data);
     }
 
     /// <summary>

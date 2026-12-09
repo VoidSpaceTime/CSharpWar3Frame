@@ -85,6 +85,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "AURA-permanent-buff-drops-on-death", AuraDropsPermanentBuffOnDeath));
         tests.Add(new(Group, "UNIT-pool-clears-timed-buffs", PoolClearsTimedBuffs));
         tests.Add(new(Group, "SYNC-module-hardening", SyncModuleHardening));
+        tests.Add(new(Group, "SYNC-batch-transport", SyncBatchTransport));
         tests.Add(new(Group, "SYNC-consume-before-native-defers", SyncConsumeBeforeNativeDefers));
         tests.Add(new(Group, "PROJECTILE-template-visual-cloned", ProjectileTemplateVisualIsCloned));
         tests.Add(new(Group, "ABILITY-passive-damage-triggers", AbilityPassiveDamageTriggers));
@@ -2207,6 +2208,72 @@ internal static class RuntimeCorrectnessRegression
         }
 
         Check.That(rejected, "RemoveBuff without buffId is rejected at registration");
+    }
+
+    /// <summary>SYNC：批量载荷合并、512 上限续发、接收拆分、限流与队列上限。</summary>
+    private static void SyncBatchTransport()
+    {
+        var merged = SyncBatch.BuildPayload(new List<string> { "a", "b", "c" }, out var mergedCount);
+        Check.That(merged == "a||b||c" && mergedCount == 3, "messages merge with the outer separator");
+
+        var first = new string('x', 300);
+        var second = new string('y', 300);
+        var limited = SyncBatch.BuildPayload(new List<string> { first, second }, out var limitedCount);
+        Check.That(limited == first && limitedCount == 1, "payload above 512 keeps the rest queued");
+
+        var oversized = new string('z', 600);
+        var alone = SyncBatch.BuildPayload(new List<string> { oversized }, out var aloneCount);
+        Check.That(alone == oversized && aloneCount == 1, "a single oversized message is sent intact");
+
+        var parts = SyncBatch.SplitPayload("a||b||||c");
+        Check.That(parts.Count == 3 && parts[0] == "a" && parts[2] == "c", "batch split skips empty segments");
+
+        var received = new List<string>();
+        SyncHelper.Register("sync:batch", (_, data) => received.Add(data));
+        SyncHelper.DispatchPayload("sync:batch", "x||y||z", null);
+        Check.That(received.Count == 3 && received[0] == "x" && received[2] == "z",
+            "batch payload dispatches each message");
+        SyncHelper.Unregister("sync:batch");
+
+        SyncHelper.ResetForTests();
+        var sent = new List<string>();
+        SyncHelper.SetTransportForTests((_, payload) => sent.Add(payload));
+        AsyncHelper.Send("sync:q", "m1");
+        AsyncHelper.Send("sync:q", "m2");
+        Check.That(sent.Count == 0, "sends are queued instead of transmitted immediately");
+        SyncHelper.FlushDue(0f);
+        Check.That(sent.Count == 1 && sent[0] == "m1||m2", "the first flush merges same-tick sends");
+
+        AsyncHelper.Send("sync:q", first);
+        AsyncHelper.Send("sync:q", second);
+        SyncHelper.FlushDue(0.8f);
+        Check.That(sent.Count == 2 && sent[1] == first, "a capped payload sends one message per flush");
+        SyncHelper.FlushDue(0.81f);
+        Check.That(sent.Count == 2, "the per-prefix interval delays the next flush");
+        SyncHelper.FlushDue(0.9f);
+        Check.That(sent.Count == 3 && sent[2] == second, "the remaining message flushes after the interval");
+
+        for (var i = 0; i < SyncBatch.MaxPendingMessages + 2; i++)
+            AsyncHelper.Send("sync:cap", "m" + i);
+        Check.That(SyncHelper.PendingCount("sync:cap") == SyncBatch.MaxPendingMessages,
+            "pending queue is capped");
+
+        SyncHelper.ResetForTests();
+        SyncHelper.SetTransportForTests((_, _) => { });
+        AsyncHelper.Send("sync:grammar", "ok");
+        var rejected = false;
+        try { SyncHelper.Encode("act", ""); } catch (ArgumentException) { rejected = true; }
+        Check.That(rejected, "empty encoded argument is rejected");
+
+        rejected = false;
+        try { SyncHelper.Encode("act", "a|b"); } catch (ArgumentException) { rejected = true; }
+        Check.That(rejected, "argument containing the field separator is rejected");
+
+        rejected = false;
+        try { AsyncHelper.Send("sync:grammar", "x||y"); } catch (ArgumentException) { rejected = true; }
+        Check.That(rejected, "raw message containing the batch separator is rejected");
+
+        SyncHelper.ResetForTests();
     }
 
     private sealed class ThemePanel : UIPanel

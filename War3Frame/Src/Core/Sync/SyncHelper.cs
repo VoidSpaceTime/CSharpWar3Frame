@@ -16,6 +16,18 @@ public static class SyncHelper
     private static JTrigger _syncTrigger;
     private static bool _initialized;
 
+    /// <summary>单 prefix 待发队列；只在主线程访问。</summary>
+    private static readonly Dictionary<string, List<string>> _pending = new(StringComparer.Ordinal);
+
+    /// <summary>单 prefix 上次发送时间，用于 0.07s 发送限流。</summary>
+    private static readonly Dictionary<string, float> _lastFlush = new(StringComparer.Ordinal);
+
+    /// <summary>发送最小间隔（秒）；首次发送不受限。</summary>
+    private const float MinFlushInterval = 0.07f;
+
+    /// <summary>测试/工具注入的发送出口；为空时走 DzSyncData。</summary>
+    internal static Action<string, string>? TransportOverride { get; set; }
+
     /// <summary>Entity Store 引用（用于 DecodeEntity）</summary>
     public static EntityStore? Store { get; set; }
 
@@ -47,6 +59,9 @@ public static class SyncHelper
     {
         ArgumentException.ThrowIfNullOrEmpty(prefix);
         ArgumentNullException.ThrowIfNull(handler);
+
+        if (prefix.Contains(Separator))
+            throw new ArgumentException("同步前缀不得包含 | 分隔符", nameof(prefix));
 
         if (_handlers.ContainsKey(prefix))
         {
@@ -95,6 +110,13 @@ public static class SyncHelper
         }
     }
 
+    /// <summary>按外层 "||" 拆分批量载荷，逐条分发；空片段跳过。</summary>
+    public static void DispatchPayload(string prefix, string data, JPlayer? player)
+    {
+        foreach (var message in SyncBatch.SplitPayload(data))
+            Dispatch(prefix, message, player);
+    }
+
     /// <summary>
     /// Trigger 回调 — 所有玩家都会执行
     /// </summary>
@@ -104,8 +126,120 @@ public static class SyncHelper
         var data = DzApi.DzGetTriggerSyncData();
         var player = DzApi.DzGetTriggerSyncPlayer();
 
-        Dispatch(prefix, data, player);
+        DispatchPayload(prefix, data, player);
     }
+
+    #region 发送队列
+
+    /// <summary>
+    /// 把一条消息写入 prefix 待发队列；同一 prefix 保序，队列满时丢弃最旧消息。
+    /// 实际发送由 <see cref="FlushDue"/> 在下一次系统更新时完成，便于同帧合并。
+    /// </summary>
+    internal static void Enqueue(string prefix, string data)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(prefix);
+        if (prefix.Contains(Separator))
+            throw new ArgumentException("同步前缀不得包含 | 分隔符", nameof(prefix));
+        if (string.IsNullOrEmpty(data))
+            throw new ArgumentException("同步消息不能为空", nameof(data));
+        if (data.Contains(SyncBatch.MessageSeparator))
+            throw new ArgumentException("单条同步消息不得包含 || 批量分隔符", nameof(data));
+
+        if (!_pending.TryGetValue(prefix, out var queue))
+        {
+            queue = new List<string>();
+            _pending[prefix] = queue;
+        }
+
+        if (queue.Count >= SyncBatch.MaxPendingMessages)
+        {
+            queue.RemoveAt(0);
+            Console.WriteLine($"[War3Frame] 同步队列积压 prefix={prefix}，丢弃最旧消息");
+        }
+
+        queue.Add(data);
+    }
+
+    /// <summary>按当前时间刷新到期的 prefix；同一 prefix 每 0.07s 最多发送一次。</summary>
+    internal static void FlushDue(float now)
+    {
+        if (_pending.Count == 0)
+            return;
+
+        foreach (var prefix in _pending.Keys.ToArray())
+        {
+            if (_lastFlush.TryGetValue(prefix, out var last) && now - last < MinFlushInterval)
+                continue;
+
+            FlushPrefix(prefix, now);
+        }
+    }
+
+    private static void FlushPrefix(string prefix, float now)
+    {
+        if (!_pending.TryGetValue(prefix, out var queue) || queue.Count == 0)
+        {
+            _pending.Remove(prefix);
+            _lastFlush.Remove(prefix);
+            return;
+        }
+
+        var payload = SyncBatch.BuildPayload(queue, out var consumed);
+        if (consumed > 0)
+            queue.RemoveRange(0, consumed);
+
+        if (queue.Count == 0)
+        {
+            _pending.Remove(prefix);
+            _lastFlush.Remove(prefix);
+        }
+        else
+        {
+            _lastFlush[prefix] = now;
+        }
+
+        if (payload.Length == 0)
+            return;
+
+        SendPayload(prefix, payload);
+    }
+
+    /// <summary>发送出口：测试注入优先；非原生环境只保留队列行为，不触发原生调用。</summary>
+    private static void SendPayload(string prefix, string payload)
+    {
+        if (TransportOverride != null)
+        {
+            TransportOverride(prefix, payload);
+            return;
+        }
+
+        if (!UIRuntime.NativeReady)
+            return;
+
+        DzApi.DzSyncData(prefix, payload);
+    }
+
+    /// <summary>测试隔离：清空待发队列、限流记录与注入出口。</summary>
+    internal static void ResetForTests()
+    {
+        _pending.Clear();
+        _lastFlush.Clear();
+        TransportOverride = null;
+    }
+
+    /// <summary>测试注入发送出口，避免非原生环境触发 DzSyncData。</summary>
+    internal static void SetTransportForTests(Action<string, string>? transport)
+    {
+        TransportOverride = transport;
+    }
+
+    /// <summary>测试观察：指定 prefix 当前待发条数。</summary>
+    internal static int PendingCount(string prefix)
+    {
+        return _pending.TryGetValue(prefix, out var queue) ? queue.Count : 0;
+    }
+
+    #endregion
 
     #region Entity 编解码
 
@@ -205,6 +339,20 @@ public static class SyncHelper
     /// </summary>
     public static string Encode(string action, params string[] args)
     {
+        if (string.IsNullOrEmpty(action))
+            throw new ArgumentException("同步动作不能为空", nameof(action));
+        if (action.Contains(Separator))
+            throw new ArgumentException("同步动作不得包含 | 分隔符", nameof(action));
+
+        args ??= Array.Empty<string>();
+        foreach (var arg in args)
+        {
+            if (string.IsNullOrEmpty(arg))
+                throw new ArgumentException("同步参数不能为空", nameof(args));
+            if (arg.Contains(Separator))
+                throw new ArgumentException("同步参数不得包含 | 分隔符", nameof(args));
+        }
+
         if (args.Length == 0) return action;
         return action + Separator + string.Join(Separator, args);
     }

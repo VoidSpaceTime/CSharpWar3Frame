@@ -1,5 +1,6 @@
 schema: spec-driven
 created: 2026-08-31
-x-status: suspended
-x-suspended-at: 2026-10-01
-x-suspended-reason: 用户裁决继续挂起；delta 与 entity-sync-identity「协议迁移明确」存在未决议的 wire format 冲突，不得归档（详见 proposal.md §0）
+x-status: superseded
+x-superseded-by: resolve-sync-batching
+x-superseded-at: 2026-12-09
+x-superseded-reason: 外层分隔符协议与批量发送已由 resolve-sync-batching 一并收敛并实施；本 change 不再实施或归档。
