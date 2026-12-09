@@ -86,6 +86,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "UNIT-pool-clears-timed-buffs", PoolClearsTimedBuffs));
         tests.Add(new(Group, "SYNC-module-hardening", SyncModuleHardening));
         tests.Add(new(Group, "SYNC-consume-before-native-defers", SyncConsumeBeforeNativeDefers));
+        tests.Add(new(Group, "PROJECTILE-template-visual-cloned", ProjectileTemplateVisualIsCloned));
         tests.Add(new(Group, "D1-permanent-buff-stacks", PermanentBuffStacks));
         tests.Add(new(Group, "D2-same-buff-id-different-attrs", SameBuffIdDifferentAttrs));
         tests.Add(new(Group, "D3-ability-contribution-removed", AbilityContributionRemoved));
@@ -1779,6 +1780,66 @@ internal static class RuntimeCorrectnessRegression
         {
             UISyncBridge.Reset();
         }
+    }
+
+    /// <summary>PROJECTILE：模板级 effectEntity 不被多枚弹道共享，每枚弹道克隆自己的视觉。</summary>
+    private static void ProjectileTemplateVisualIsCloned()
+    {
+        var store = new EntityStore();
+        var template = store.CreateEntity(
+            new EffectBase
+            {
+                model = "template.mdl",
+                sizeScale = 2f,
+                speed = 1f,
+                visible = true,
+                alpha = 255,
+                red = 10,
+                green = 20,
+                blue = 30,
+                effectType = EffectType.Position
+            },
+            new Position { x = 0, y = 0, z = 0 });
+
+        Entity Shot(float x)
+        {
+            var shot = store.CreateEntity(
+                new ProjectileData
+                {
+                    trajectoryType = ProjectileTrajectoryType.Tracking,
+                    speed = 100f,
+                    arrivalThreshold = 5f,
+                    effectEntity = template
+                },
+                new EffectSource(),
+                new EffectTargetInfo { targetX = x + 200f, targetY = 0f },
+                new Position { x = x, y = 0, z = 0 },
+                new ProjectileRuntimeState());
+            shot.AddTag<EffectPendingTag>();
+            return shot;
+        }
+
+        var first = Shot(0f);
+        var second = Shot(10f);
+
+        var root = new SystemRoot(store);
+        root.Add(new ProjectileSystem());
+        root.Update(new UpdateTick(.05f, .05f));
+
+        var firstData = first.GetComponent<ProjectileData>();
+        var secondData = second.GetComponent<ProjectileData>();
+
+        Check.That(!firstData.effectEntity.IsNull && !secondData.effectEntity.IsNull,
+            "each projectile gets a visual");
+        Check.That(firstData.effectEntity != secondData.effectEntity,
+            "projectiles do not share one visual entity");
+        Check.That(firstData.effectEntity != template && secondData.effectEntity != template,
+            "the template entity is not used directly");
+
+        var visualBase = firstData.effectEntity.GetComponent<EffectBase>();
+        Check.That(visualBase.model == "template.mdl" && Math.Abs(visualBase.sizeScale - 2f) < .001f,
+            "cloned visual copies the template appearance");
+        Check.That(!template.IsNull, "the template entity is preserved");
     }
 
     private sealed class ThemePanel : UIPanel

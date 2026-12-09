@@ -73,14 +73,14 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
             if (!startedThisFrame)
                 runtimeState.elapsedTime += Tick.deltaTime;
 
-            if (!projectile.effectEntity.IsNull)
-            {
+            var ownsVisual = !projectile.effectEntity.IsNull
+                && projectile.effectEntity.TryGetComponent<ProjectileVisualOwner>(out var visualOwner)
+                && visualOwner.projectile == effectEntity;
+
+            if (ownsVisual)
                 positionUpdates.Add((projectile.effectEntity, position.x, position.y, position.z));
-            }
-            else if (startedThisFrame && !string.IsNullOrEmpty(projectile.model))
-            {
+            else if (startedThisFrame)
                 visualCreates.Add((effectEntity, projectile.model, beforeX, beforeY, position.z));
-            }
 
             if (arrived)
             {
@@ -96,13 +96,25 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
         foreach (var (owner, model, x, y, z) in visualCreates)
         {
             if (owner.IsNull || !owner.TryGetComponent<ProjectileData>(out var projectile)
-                || !projectile.effectEntity.IsNull)
+                || !projectile.effectEntity.IsNull
+                   && projectile.effectEntity.TryGetComponent<ProjectileVisualOwner>(out var existingOwner)
+                   && existingOwner.projectile == owner)
                 continue;
 
-            var visual = owner.Store.CreateEntity(
-                new EffectBase
+            var template = projectile.effectEntity;
+            EffectBase templateBase = default;
+            var hasTemplate = !template.IsNull && template.TryGetComponent<EffectBase>(out templateBase);
+            var visualModel = string.IsNullOrEmpty(projectile.model)
+                ? (hasTemplate ? templateBase.model : string.Empty)
+                : projectile.model;
+            if (string.IsNullOrEmpty(visualModel))
+                continue;
+
+            var effectBase = hasTemplate
+                ? templateBase
+                : new EffectBase
                 {
-                    model = model,
+                    model = visualModel,
                     sizeScale = 1f,
                     speed = 1f,
                     visible = true,
@@ -111,16 +123,22 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
                     green = 255,
                     blue = 255,
                     effectType = EffectType.Position
-                },
-                new Position { x = x, y = y, z = z });
+                };
+            effectBase.model = visualModel;
+            effectBase.effectType = EffectType.Position;
 
-            // 可选缩放：发射器上的 ProjectileModel.scale 优先，未配置时保持 1。
+            var visual = owner.Store.CreateEntity(
+                effectBase,
+                new Position { x = x, y = y, z = z },
+                new ProjectileVisualOwner { projectile = owner });
+
+            // 可选缩放：发射器上的 ProjectileModel.scale 优先，未配置时沿用模板/默认值。
             if (owner.TryGetComponent<ProjectileModel>(out var modelData)
                 && float.IsFinite(modelData.scale) && modelData.scale > 0f)
             {
-                var effectBase = visual.GetComponent<EffectBase>();
-                effectBase.sizeScale = modelData.scale;
-                visual.AddComponent(effectBase);
+                var scaled = visual.GetComponent<EffectBase>();
+                scaled.sizeScale = modelData.scale;
+                visual.AddComponent(scaled);
             }
 
             projectile.effectEntity = visual;
