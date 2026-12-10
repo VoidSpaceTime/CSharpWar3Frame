@@ -15,12 +15,12 @@ using War3Frame.Systems.Unit;
 
 namespace War3Frame.Regression;
 
-/// <summary>fix-runtime-correctness 的缺陷回归：每条断言对应 proposal 中的一个编号。</summary>
+/// <summary>fix-runtime-correctness 的缺陷回归：每条断言对应 proposal 中的一个编号�?/summary>
 internal static class RuntimeCorrectnessRegression
 {
     private const string Group = "correctness";
 
-    /// <summary>注册运行时正确性回归场景。</summary>
+    /// <summary>注册运行时正确性回归场景�?/summary>
     internal static void Register(List<RegressionCase> tests)
     {
         tests.Add(new(Group, "A1-move-override-keeps-new-command", MoveOverrideKeepsNewCommand));
@@ -48,6 +48,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "R4-negative-final-clamps", NegativeFinalDoesNotThrow));
         tests.Add(new(Group, "R4-negative-regen-kills", NegativeRegenDepletionKills));
         tests.Add(new(Group, "R5-sync-format-culture-independent", SyncFormatIsCultureIndependent));
+        tests.Add(new(Group, "R3-effects-survive-deleted-source", EffectSourceDeleted));
         tests.Add(new(Group, "S1-channel-stops-when-target-lost", ChannelStopsWhenTargetLost));
         tests.Add(new(Group, "S4-slot-behaviors-fire", SlotBehaviorsFireOnGrantAndRemove));
         tests.Add(new(Group, "T1-event-marker-carries-actors", EventMarkerCarriesActors));
@@ -111,7 +112,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- A 施法 / 移动 ----------------
 
-    /// <summary>A1：原生单位移动中写入新命令，旧 token 被顶替，新命令保留并下发。</summary>
+    /// <summary>A1：原生单位移动中写入新命令，�?token 被顶替，新命令保留并下发�?/summary>
     private static void MoveOverrideKeepsNewCommand()
     {
         var store = new EntityStore();
@@ -140,7 +141,7 @@ internal static class RuntimeCorrectnessRegression
             "execution state follows the new command");
     }
 
-    /// <summary>A1/A2：移动任务被新任务替换时，旧 token 的顶替结果不取消新任务。</summary>
+    /// <summary>A1/A2：移动任务被新任务替换时，旧 token 的顶替结果不取消新任务�?/summary>
     private static void MoveTaskIgnoresStaleOverride()
     {
         var store = new EntityStore();
@@ -167,7 +168,7 @@ internal static class RuntimeCorrectnessRegression
             "the second task completes on arrival");
     }
 
-    /// <summary>A2：单位身上遗留的旧到达结果不能让超距施法原地开始吟唱。</summary>
+    /// <summary>A2：单位身上遗留的旧到达结果不能让超距施法原地开始吟唱�?/summary>
     private static void StaleArrivalDoesNotStartCast()
     {
         var store = new EntityStore();
@@ -184,7 +185,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(unit.HasComponent<MoveCommand>(), "the move command is kept");
     }
 
-    /// <summary>A3：走位施法被眩晕取消后不留残留，解除眩晕后可以再次走位施法。</summary>
+    /// <summary>A3：走位施法被眩晕取消后不留残留，解除眩晕后可以再次走位施法�?/summary>
     private static void CancelledCastMoveLeavesNoResidue()
     {
         var store = new EntityStore();
@@ -218,7 +219,7 @@ internal static class RuntimeCorrectnessRegression
             "the second cast starts after arrival");
     }
 
-    /// <summary>A3：走位施法期间目标移动超过阈值时，移动目标跟随更新。</summary>
+    /// <summary>A3：走位施法期间目标移动超过阈值时，移动目标跟随更新�?/summary>
     private static void CastMoveFollowsTarget()
     {
         var store = new EntityStore();
@@ -238,8 +239,8 @@ internal static class RuntimeCorrectnessRegression
     }
 
     /// <summary>
-    /// A3：走位施法的移动被其他命令替换时取消施法，不残留 MovingToCast：
-    /// (1) 外部直接写入新 token 的 MoveCommand；(2) 移动任务替换了施法后续。
+    /// A3：走位施法的移动被其他命令替换时取消施法，不残留 MovingToCast�?
+    /// (1) 外部直接写入�?token �?MoveCommand�?2) 移动任务替换了施法后续�?
     /// </summary>
     private static void ReplacedCastMoveCancelsCast()
     {
@@ -278,7 +279,7 @@ internal static class RuntimeCorrectnessRegression
             "the move task keeps its own command and continuation");
     }
 
-    /// <summary>A4：施法中收到有效请求时打断当前施法；无效请求不打断。</summary>
+    /// <summary>A4：施法中收到有效请求时打断当前施法；无效请求不打断�?/summary>
     private static void NewRequestReplacesCurrentCast()
     {
         var store = new EntityStore();
@@ -302,7 +303,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(a.GetComponent<AbilityBase>().state == AbilityState.Ready, "the replaced ability returns to ready");
     }
 
-    /// <summary>A5：死亡单位不完成前摇、不接受新请求，移动命令被打断。</summary>
+    /// <summary>A5：死亡单位不完成前摇、不接受新请求，移动命令被打断�?/summary>
     private static void DeadCasterAndMover()
     {
         var store = new EntityStore();
@@ -334,7 +335,7 @@ internal static class RuntimeCorrectnessRegression
             "a dead mover's command is interrupted");
     }
 
-    /// <summary>A6：引导或后摇被打断进入冷却；前摇被打断回 Ready 且不进冷却。</summary>
+    /// <summary>A6：引导或后摇被打断进入冷却；前摇被打断回 Ready 且不进冷却�?/summary>
     private static void CommittedInterruptEntersCooldown()
     {
         var store = new EntityStore();
@@ -372,7 +373,7 @@ internal static class RuntimeCorrectnessRegression
             && !windup.HasComponent<AbilityCooldownState>(), "an interrupted windup returns to ready without cooldown");
     }
 
-    /// <summary>A7：范围内对单位施法，施法状态记录目标当前位置。</summary>
+    /// <summary>A7：范围内对单位施法，施法状态记录目标当前位置�?/summary>
     private static void InRangeCastUsesTargetPosition()
     {
         var store = new EntityStore();
@@ -390,7 +391,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(cast.targetY, 50, "cast target Y is the unit position");
     }
 
-    /// <summary>A8：施法中移除技能（销毁或保留）都清理施法状态。</summary>
+    /// <summary>A8：施法中移除技能（销毁或保留）都清理施法状态�?/summary>
     private static void RemovingAbilityMidCast()
     {
         var store = new EntityStore();
@@ -420,7 +421,7 @@ internal static class RuntimeCorrectnessRegression
 
     /// <summary>
     /// S1：引导期间目标死亡或被删除时打断引导，按已提交语义进入冷却；
-    /// 点目标引导不受影响。
+    /// 点目标引导不受影响�?
     /// </summary>
     private static void ChannelStopsWhenTargetLost()
     {
@@ -469,8 +470,8 @@ internal static class RuntimeCorrectnessRegression
     }
 
     /// <summary>
-    /// S4：同步入口与请求工作流共用同一挂载/移除实现，
-    /// OnGranted 与 OnRemoved 行为在两条路径上都只触发一次。
+    /// S4：同步入口与请求工作流共用同一挂载/移除实现�?
+    /// OnGranted �?OnRemoved 行为在两条路径上都只触发一次�?
     /// </summary>
     private static void SlotBehaviorsFireOnGrantAndRemove()
     {
@@ -509,8 +510,8 @@ internal static class RuntimeCorrectnessRegression
     }
 
     /// <summary>
-    /// T1：事件标记自带 source/target，TargetIs/SourceIs 对全部事件类型成立，
-    /// 不再依赖按事件类型分支的字段映射。
+    /// T1：事件标记自�?source/target，TargetIs/SourceIs 对全部事件类型成立，
+    /// 不再依赖按事件类型分支的字段映射�?
     /// </summary>
     private static void EventMarkerCarriesActors()
     {
@@ -556,7 +557,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(hits == 2, "SourceIs matches the death event killer");
     }
 
-    /// <summary>T2：内置 Move / Cast 动作只写意图组件，交给既有系统消费。</summary>
+    /// <summary>T2：内�?Move / Cast 动作只写意图组件，交给既有系统消费�?/summary>
     private static void TriggerActionsWriteIntents()
     {
         var store = new EntityStore();
@@ -606,7 +607,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(caster.GetComponent<CastRequest>().ability == ability, "cast action carries the ability");
     }
 
-    /// <summary>T5：注册时校验内置条件/动作参数，配置错误立即抛出且不创建规则实体。</summary>
+    /// <summary>T5：注册时校验内置条件/动作参数，配置错误立即抛出且不创建规则实体�?/summary>
     private static void TriggerSpecValidation()
     {
         var store = new EntityStore();
@@ -629,7 +630,7 @@ internal static class RuntimeCorrectnessRegression
     }
 
     /// <summary>
-    /// T3：触发链深度从动作请求传到下一跳事件；超过上限的事件不再匹配规则。
+    /// T3：触发链深度从动作请求传到下一跳事件；超过上限的事件不再匹配规则�?
     /// </summary>
     private static void TriggerChainDepthIsBounded()
     {
@@ -701,7 +702,7 @@ internal static class RuntimeCorrectnessRegression
     }
 
     /// <summary>
-    /// AURA：绑定器首次刷新建立成员关系并施加 Buff；再次刷新只更新数值，不新增实例。
+    /// AURA：绑定器首次刷新建立成员关系并施�?Buff；再次刷新只更新数值，不新增实例�?
     /// </summary>
     private static void AuraBinderAddsAndRefreshes()
     {
@@ -730,7 +731,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(buff.GetComponent<ModifyValue>().value == 9f, "refresh updates the value in place");
     }
 
-    /// <summary>AURA：永久 Buff 在单位离开范围后立即移除。</summary>
+    /// <summary>AURA：永�?Buff 在单位离开范围后立即移除�?/summary>
     private static void AuraBinderRemovesPermanentOnLeave()
     {
         var store = new EntityStore();
@@ -753,7 +754,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(CountBuffs(store, "aura:perm") == 0, "leaving removes a permanent aura buff");
     }
 
-    /// <summary>AURA：有时长的 Buff 在离开后保留，由时长系统自然到期。</summary>
+    /// <summary>AURA：有时长�?Buff 在离开后保留，由时长系统自然到期�?/summary>
     private static void AuraBinderKeepsTimedOnLeave()
     {
         var store = new EntityStore();
@@ -776,7 +777,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(CountBuffs(store, "aura:timed") == 1, "a timed aura buff lingers after leaving");
     }
 
-    /// <summary>AURA：两个同 buffId 发射器重叠时，单方离开不删除仍被另一方覆盖的 Buff。</summary>
+    /// <summary>AURA：两个同 buffId 发射器重叠时，单方离开不删除仍被另一方覆盖的 Buff�?/summary>
     private static void AuraBinderKeepsBuffCoveredByAnotherEmitter()
     {
         var store = new EntityStore();
@@ -838,7 +839,7 @@ internal static class RuntimeCorrectnessRegression
         return count;
     }
 
-    /// <summary>AURA：地面区域通过发射器模型施加 Buff，离开与区域释放都按统一语义处理。</summary>
+    /// <summary>AURA：地面区域通过发射器模型施�?Buff，离开与区域释放都按统一语义处理�?/summary>
     private static void GroundAreaUsesAuraBinder()
     {
         var store = new EntityStore();
@@ -881,7 +882,7 @@ internal static class RuntimeCorrectnessRegression
             "releasing the area detaches members and removes the permanent buff");
     }
 
-    /// <summary>AURA：开启成员事件后，进入/离开/发射器释放各广播一次并携带双方实体。</summary>
+    /// <summary>AURA：开启成员事件后，进�?离开/发射器释放各广播一次并携带双方实体�?/summary>
     private static void AuraEmitsMembershipEvents()
     {
         var store = new EntityStore();
@@ -919,7 +920,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<AuraExitedEvent>().Count == 2, "releasing the emitter broadcasts an exit event");
     }
 
-    /// <summary>E2：配置 model 的弹道自动创建视觉实体并跟随位置，到达后请求销毁。</summary>
+    /// <summary>E2：配�?model 的弹道自动创建视觉实体并跟随位置，到达后请求销毁�?/summary>
     private static void ProjectileModelCreatesVisual()
     {
         var store = new EntityStore();
@@ -972,7 +973,7 @@ internal static class RuntimeCorrectnessRegression
             "arrival requests destruction of the auto visual");
     }
 
-    /// <summary>B1：控制 Buff 刷新同样遵守无敌/免疫吸收，不会在无敌结束后延迟生效。</summary>
+    /// <summary>B1：控�?Buff 刷新同样遵守无敌/免疫吸收，不会在无敌结束后延迟生效�?/summary>
     private static void BuffRefreshRespectsControlAbsorb()
     {
         var store = new EntityStore();
@@ -1000,7 +1001,7 @@ internal static class RuntimeCorrectnessRegression
             "refreshing during invulnerability is absorbed again");
     }
 
-    /// <summary>I1：消耗品在施法生效点被消耗；非消耗品不产生销毁请求。</summary>
+    /// <summary>I1：消耗品在施法生效点被消耗；非消耗品不产生销毁请求�?/summary>
     private static void ConsumableItemIsConsumedAtCastCommit()
     {
         var store = new EntityStore();
@@ -1036,7 +1037,7 @@ internal static class RuntimeCorrectnessRegression
             "non-consumable item is not consumed");
     }
 
-    /// <summary>SPATIAL：超大/异常半径不会展开成海量格子，非有限与负半径返回空。</summary>
+    /// <summary>SPATIAL：超�?异常半径不会展开成海量格子，非有限与负半径返回空�?/summary>
     private static void SpatialQueryBoundsAreBounded()
     {
         var grid = new SpatialGrid(256f);
@@ -1067,7 +1068,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(results.Count == 0, "non-finite rect bounds return empty");
     }
 
-    /// <summary>UI：MouseFilter.Ignore 的控件不参与命中派发；Stop 控件命中并吞世界点击。</summary>
+    /// <summary>UI：MouseFilter.Ignore 的控件不参与命中派发；Stop 控件命中并吞世界点击�?/summary>
     private static void IgnoreControlDoesNotWinHit()
     {
         UIInputQueue.Reset();
@@ -1103,7 +1104,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：销毁控件时清空捕获与悬停引用。</summary>
+    /// <summary>UI：销毁控件时清空捕获与悬停引用�?/summary>
     private static void DestroyClearsPointerState()
     {
         UIInput.ResetDispatch();
@@ -1128,7 +1129,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：多面板都在同一层级树下，各自按钮都能命中。</summary>
+    /// <summary>UI：多面板都在同一层级树下，各自按钮都能命中�?/summary>
     private static void MultiPanelHitUsesLayerRoots()
     {
         UIInputQueue.Reset();
@@ -1164,7 +1165,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：Build 之后新增的面板也会初始化并挂到对应层。</summary>
+    /// <summary>UI：Build 之后新增的面板也会初始化并挂到对应层�?/summary>
     private static void PanelAddedAfterBuildIsAttached()
     {
         UIInputQueue.Reset();
@@ -1191,7 +1192,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：两套 UIKit 使用不同 UIContext 时命中表互不污染。</summary>
+    /// <summary>UI：两�?UIKit 使用不同 UIContext 时命中表互不污染�?/summary>
     private static void ContextIsolation()
     {
         UIInputQueue.Reset();
@@ -1236,7 +1237,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：输入派发的捕获/悬停状态按上下文隔离。</summary>
+    /// <summary>UI：输入派发的捕获/悬停状态按上下文隔离�?/summary>
     private static void ContextInputIsolation()
     {
         UIInputQueue.Reset();
@@ -1287,7 +1288,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：无几何变化时重复 FlushLayout 不再解析；变化后只解析一次。</summary>
+    /// <summary>UI：无几何变化时重�?FlushLayout 不再解析；变化后只解析一次�?/summary>
     private static void LayoutDirtyFlush()
     {
         UIInputQueue.Reset();
@@ -1326,7 +1327,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：竖排容器先满足最小尺寸，再把剩余高度分配给 Expand 子控件。</summary>
+    /// <summary>UI：竖排容器先满足最小尺寸，再把剩余高度分配�?Expand 子控件�?/summary>
     private static void LayoutMinAndExpand()
     {
         UIInputQueue.Reset();
@@ -1353,7 +1354,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(growChild.Anchor.H, 0.3f, "layout is stable across a second flush");
     }
 
-    /// <summary>UI：自适应换算以 4:3 为逻辑空间，异常客户区尺寸回退单位换算。</summary>
+    /// <summary>UI：自适应换算�?4:3 为逻辑空间，异常客户区尺寸回退单位换算�?/summary>
     private static void AdaptiveScaleUsesClientSize()
     {
         var originalWidth = UIAdaptive.ClientWidth;
@@ -1376,7 +1377,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：主题颜色在挂入上下文时应用；控件显式设置后不被覆盖。</summary>
+    /// <summary>UI：主题颜色在挂入上下文时应用；控件显式设置后不被覆盖�?/summary>
     private static void ThemeAppliesTextStyle()
     {
         UIInputQueue.Reset();
@@ -1411,7 +1412,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：焦点按上下文切换，销毁持有焦点的控件会清空焦点。</summary>
+    /// <summary>UI：焦点按上下文切换，销毁持有焦点的控件会清空焦点�?/summary>
     private static void FocusIsPerContext()
     {
         UIInputQueue.Reset();
@@ -1458,7 +1459,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>UI：滚动容器按内容高度钳制偏移，滚动后子控件位置更新。</summary>
+    /// <summary>UI：滚动容器按内容高度钳制偏移，滚动后子控件位置更新�?/summary>
     private static void ScrollContainerClampsOffset()
     {
         UIInputQueue.Reset();
@@ -1490,7 +1491,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(scroll.Scroll, 0.1f, "overscroll is clamped");
     }
 
-    /// <summary>UI：模板加载在非原生环境不解锁；托管 TEXTAREA 时填满容器且不产生滚动。</summary>
+    /// <summary>UI：模板加载在非原生环境不解锁；托�?TEXTAREA 时填满容器且不产生滚动�?/summary>
     private static void TextAreaTemplateMode()
     {
         UIInputQueue.Reset();
@@ -1515,7 +1516,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(scroll.MaxScroll, 0f, "textarea mode disables manual scrolling");
     }
 
-    /// <summary>UI：样式模板常量存在，非原生环境用模板创建不产生句柄。</summary>
+    /// <summary>UI：样式模板常量存在，非原生环境用模板创建不产生句柄�?/summary>
     private static void StyleTemplateCreation()
     {
         Check.That(!string.IsNullOrEmpty(UILoader.TextTemplate)
@@ -1530,7 +1531,7 @@ internal static class RuntimeCorrectnessRegression
             "non-native template creation keeps handles empty");
     }
 
-    /// <summary>N1：原生调用传 null 字符串参数时给出 ArgumentException，而不是 NRE。</summary>
+    /// <summary>N1：原生调用传 null 字符串参数时给出 ArgumentException，而不�?NRE�?/summary>
     private static void NativeRejectsNullString()
     {
         var rejected = false;
@@ -1546,7 +1547,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(rejected, "null native string argument is rejected with ArgumentException");
     }
 
-    /// <summary>N2：0 原生句柄不登记引用、不进入反查索引。</summary>
+    /// <summary>N2�? 原生句柄不登记引用、不进入反查索引�?/summary>
     private static void NativeZeroHandleGuards()
     {
         var store = new EntityStore();
@@ -1561,7 +1562,7 @@ internal static class RuntimeCorrectnessRegression
             "zero native handle is never indexed");
     }
 
-    /// <summary>PLAYER：玩家索引越界时给出 ArgumentOutOfRangeException，且失败不破坏静态镜像。</summary>
+    /// <summary>PLAYER：玩家索引越界时给出 ArgumentOutOfRangeException，且失败不破坏静态镜像�?/summary>
     private static void PlayerIndexBounds()
     {
         var countBefore = PlayerHelper.Players.Length;
@@ -1626,7 +1627,7 @@ internal static class RuntimeCorrectnessRegression
             "failed initialization does not replace the static mirror");
     }
 
-    /// <summary>UNIT：终态收尾只允许 Disposing 阶段；错误阶段抛异常且不删除实体。</summary>
+    /// <summary>UNIT：终态收尾只允许 Disposing 阶段；错误阶段抛异常且不删除实体�?/summary>
     private static void DisposeRequiresDisposing()
     {
         var store = new EntityStore();
@@ -1650,7 +1651,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(disposing.IsNull, "a Disposing unit is finalized and deleted");
     }
 
-    /// <summary>AURA：成员死亡或入池后永久 Buff 会被回收，复活且仍在范围内会重新获得。</summary>
+    /// <summary>AURA：成员死亡或入池后永�?Buff 会被回收，复活且仍在范围内会重新获得�?/summary>
     private static void AuraDropsPermanentBuffOnDeath()
     {
         var store = new EntityStore();
@@ -1680,7 +1681,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(CountBuffs(store, "aura:death") == 1, "reviving inside the aura re-applies the buff");
     }
 
-    /// <summary>UNIT：入池清有时长 Buff 与自身光环，永久 Buff、装备与技能保留。</summary>
+    /// <summary>UNIT：入池清有时�?Buff 与自身光环，永久 Buff、装备与技能保留�?/summary>
     private static void PoolClearsTimedBuffs()
     {
         var store = new EntityStore();
@@ -1706,7 +1707,7 @@ internal static class RuntimeCorrectnessRegression
             "permanent buffs remain after reuse");
     }
 
-    /// <summary>SYNC：重复注册只保留最新处理器、异常不穿透、可反注册；提供非抛异常解析入口。</summary>
+    /// <summary>SYNC：重复注册只保留最新处理器、异常不穿透、可反注册；提供非抛异常解析入口�?/summary>
     private static void SyncModuleHardening()
     {
         var calls = 0;
@@ -1772,7 +1773,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>SYNC：原生就绪前 Consume 不提前标记为已接入，避免错误注册。</summary>
+    /// <summary>SYNC：原生就绪前 Consume 不提前标记为已接入，避免错误注册�?/summary>
     private static void SyncConsumeBeforeNativeDefers()
     {
         UISyncBridge.Reset();
@@ -1790,7 +1791,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>PROJECTILE：模板级 effectEntity 不被多枚弹道共享，每枚弹道克隆自己的视觉。</summary>
+    /// <summary>PROJECTILE：模板级 effectEntity 不被多枚弹道共享，每枚弹道克隆自己的视觉�?/summary>
     private static void ProjectileTemplateVisualIsCloned()
     {
         var store = new EntityStore();
@@ -1850,7 +1851,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(!template.IsNull, "the template entity is preserved");
     }
 
-    /// <summary>ABILITY：伤害事实触发拥有者的 OnOwnerDamaged / OnOwnerDealDamage 行为。</summary>
+    /// <summary>ABILITY：伤害事实触发拥有者的 OnOwnerDamaged / OnOwnerDealDamage 行为�?/summary>
     private static void AbilityPassiveDamageTriggers()
     {
         var store = new EntityStore();
@@ -1886,10 +1887,10 @@ internal static class RuntimeCorrectnessRegression
             "damaged behavior targets the attacker and dealt behavior targets the victim");
     }
 
-    /// <summary>ABILITY：命中/死亡/装备/卸下/周期被动各自在对应事实下触发。</summary>
+    /// <summary>ABILITY：命�?死亡/装备/卸下/周期被动各自在对应事实下触发�?/summary>
     private static void AbilityPassiveOtherTriggers()
     {
-        // OnHit：近战伤害事实触发攻击者技能。
+        // OnHit：近战伤害事实触发攻击者技能�?
         var store = new EntityStore();
         var attacker = Caster(store, 10);
         var victim = Caster(store);
@@ -1909,7 +1910,7 @@ internal static class RuntimeCorrectnessRegression
         damageRoot.Update(new UpdateTick(.01f, .01f));
         Check.That(store.Query<HealEffectData>().Count == 1, "OnHit fires on melee damage");
 
-        // OnDeath：死亡事实触发死者技能。
+        // OnDeath：死亡事实触发死者技能�?
         var deathStore = new EntityStore();
         var dying = Caster(deathStore);
         var killer = Caster(deathStore, 10);
@@ -1924,7 +1925,7 @@ internal static class RuntimeCorrectnessRegression
         deathRoot.Update(new UpdateTick(.01f, .01f));
         Check.That(deathStore.Query<HealEffectData>().Count == 1, "OnDeath fires when the owner dies");
 
-        // OnEquip / OnUnequip：装备与卸下事实触发拥有者技能。
+        // OnEquip / OnUnequip：装备与卸下事实触发拥有者技能�?
         var itemStore = new EntityStore();
         var unit = itemStore.CreateEntity(new ItemSlotContainer { maxSlots = 1 });
         var equipAbility = itemStore.CreateEntity();
@@ -1946,7 +1947,7 @@ internal static class RuntimeCorrectnessRegression
         itemRoot.Update(new UpdateTick(.01f, .02f));
         Check.That(itemStore.Query<HealEffectData>().Count == 2, "OnUnequip fires when the item is detached");
 
-        // Periodic：按间隔触发。
+        // Periodic：按间隔触发�?
         var periodicStore = new EntityStore();
         var owner = Caster(periodicStore);
         var periodicAbility = periodicStore.CreateEntity();
@@ -1962,7 +1963,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(periodicStore.Query<HealEffectData>().Count == 1, "periodic fires after the interval");
     }
 
-    /// <summary>ABILITY：被动链深随效果/请求/事件传递，超过上限不再触发。</summary>
+    /// <summary>ABILITY：被动链深随效果/请求/事件传递，超过上限不再触发�?/summary>
     private static void AbilityPassiveChainDepth()
     {
         var store = new EntityStore();
@@ -2031,7 +2032,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(depthFour == 1, "the resolved damage event keeps the chain depth");
     }
 
-    /// <summary>TRIGGER：新增内置条件（HasBuff/生命阈值/死亡/存活）与注册校验。</summary>
+    /// <summary>TRIGGER：新增内置条件（HasBuff/生命阈�?死亡/存活）与注册校验�?/summary>
     private static void TriggerConditionLibrary()
     {
         static Entity Fire(EntityStore store, Entity source, Entity target)
@@ -2114,7 +2115,7 @@ internal static class RuntimeCorrectnessRegression
         root4.Update(new UpdateTick(.01f, .01f));
         Check.That(hits4 == 1, "TargetIsAlive matches a living target");
 
-        // 注册校验：HasBuff 缺参数
+        // 注册校验：HasBuff 缺参�?
         var rejected = false;
         try
         {
@@ -2129,7 +2130,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(rejected, "HasBuff without buffId is rejected at registration");
     }
 
-    /// <summary>TRIGGER：新增动作（移除 Buff/驱散/击杀/打断）在事件上下文下生效。</summary>
+    /// <summary>TRIGGER：新增动作（移除 Buff/驱散/击杀/打断）在事件上下文下生效�?/summary>
     private static void TriggerActionLibrary()
     {
         static Entity Fire(EntityStore store, Entity source, Entity target)
@@ -2204,7 +2205,7 @@ internal static class RuntimeCorrectnessRegression
         root4.Update(new UpdateTick(.01f, .01f));
         Check.That(caster4.Tags.Has<CastInterruptedTag>(), "InterruptCast marks the target interrupted");
 
-        // 注册校验：RemoveBuff 缺 buffId
+        // 注册校验：RemoveBuff �?buffId
         var rejected = false;
         try
         {
@@ -2219,7 +2220,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(rejected, "RemoveBuff without buffId is rejected at registration");
     }
 
-    /// <summary>SYNC：批量载荷合并、512 上限续发、接收拆分、限流与队列上限。</summary>
+    /// <summary>SYNC：批量载荷合并�?12 上限续发、接收拆分、限流与队列上限�?/summary>
     private static void SyncBatchTransport()
     {
         var merged = SyncBatch.BuildPayload(new List<string> { "a", "b", "c" }, out var mergedCount);
@@ -2285,10 +2286,10 @@ internal static class RuntimeCorrectnessRegression
         SyncHelper.ResetForTests();
     }
 
-    /// <summary>ABILITY：打断标签只作用于施法中的单位，空闲期残留不阻断新施法。</summary>
+    /// <summary>ABILITY：打断标签只作用于施法中的单位，空闲期残留不阻断新施法�?/summary>
     private static void InterruptTagLifetime()
     {
-        // 空闲单位残留打断标签：新施法应清除标签并正常进入前摇。
+        // 空闲单位残留打断标签：新施法应清除标签并正常进入前摇�?
         var store = new EntityStore();
         var unit = Caster(store);
         var ability = Ability(store, "interrupt-tag", range: 1000, castPoint: 5);
@@ -2299,7 +2300,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(unit.HasComponent<CastState>() && !unit.Tags.Has<CastInterruptedTag>(),
             "a stale interrupt tag does not block a new cast");
 
-        // 空闲单位不会被 InterruptCast 动作打上标签。
+        // 空闲单位不会�?InterruptCast 动作打上标签�?
         var idleStore = new EntityStore();
         var idle = Caster(idleStore);
         var attacker = Caster(idleStore, 10);
@@ -2318,7 +2319,7 @@ internal static class RuntimeCorrectnessRegression
         idleRoot.Update(new UpdateTick(.01f, .01f));
         Check.That(!idle.Tags.Has<CastInterruptedTag>(), "InterruptCast ignores an idle target");
 
-        // 施法中的单位会被 InterruptCast 动作打上标签。
+        // 施法中的单位会被 InterruptCast 动作打上标签�?
         var castStore = new EntityStore();
         var caster = Caster(castStore);
         var castAttacker = Caster(castStore, 10);
@@ -2345,7 +2346,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(caster.Tags.Has<CastInterruptedTag>(), "InterruptCast tags a casting target");
     }
 
-    /// <summary>ABILITY：非物品技能登记 owner 后，只有 owner 能发起施法。</summary>
+    /// <summary>ABILITY：非物品技能登�?owner 后，只有 owner 能发起施法�?/summary>
     private static void CastRequestOwnership()
     {
         var store = new EntityStore();
@@ -2365,6 +2366,66 @@ internal static class RuntimeCorrectnessRegression
         owner.AddComponent(new CastRequest { ability = ability });
         root.Update(new UpdateTick(.05f, .1f));
         Check.That(owner.HasComponent<CastState>(), "the owner can cast the ability");
+    }
+
+    /// <summary>R3：来源技能或施法者被删除后，在途效果不抛异常，按无来源完成或跳过�?/summary>
+    private static void EffectSourceDeleted()
+    {
+        var store = new EntityStore();
+        var ability = store.CreateEntity();
+        ability.DeleteEntity();
+        Check.That(AbilityHelper.GetStat(ability, AbilityHelper.Range) == null,
+            "a deleted ability yields no stat instead of throwing");
+
+        var deadCaster = Caster(store);
+        deadCaster.DeleteEntity();
+
+        var line = store.CreateEntity(
+            new LineSearchData { range = 100f, width = 10f },
+            new EffectSource { caster = deadCaster },
+            new EffectTargetInfo { targetX = 100f, targetY = 0f });
+        line.AddTag<EffectPendingTag>();
+        var lineRoot = new SystemRoot(store);
+        lineRoot.Add(new LineSearchSystem());
+        lineRoot.Update(new UpdateTick(.05f, .05f));
+        Check.That(line.Tags.Has<EffectCompleted>(), "line search completes when the caster is deleted");
+
+        var areaSearch = store.CreateEntity(
+            new AreaSearchData { radiusValue = EffectValueSpec.Constant(100f) },
+            new EffectSource { caster = deadCaster },
+            new EffectTargetInfo { targetX = 0f, targetY = 0f });
+        areaSearch.AddTag<EffectPendingTag>();
+        var areaSearchRoot = new SystemRoot(store);
+        areaSearchRoot.Add(new AreaSearchSystem());
+        areaSearchRoot.Update(new UpdateTick(.05f, .1f));
+        Check.That(areaSearch.Tags.Has<EffectCompleted>(), "area search completes when the caster is deleted");
+
+        var areaCreate = store.CreateEntity(
+            new GroundAreaCreateData { radius = 100f, duration = 1f },
+            new EffectSource { caster = deadCaster },
+            new EffectTargetInfo { targetX = 0f, targetY = 0f });
+        areaCreate.AddTag<EffectPendingTag>();
+        var areaRoot = new SystemRoot(store);
+        areaRoot.Add(new GroundAreaCreateSystem());
+        areaRoot.Update(new UpdateTick(.05f, .15f));
+        Check.That(store.Query<GroundAreaData>().Count == 0, "no ground area is created without a caster");
+
+        var area = store.CreateEntity(
+            new GroundAreaData { radius = 100f },
+            new GroundAreaSource { caster = deadCaster },
+            new GroundAreaPeriodicDamageData
+            {
+                enabled = true,
+                fallbackDamage = 10f,
+                tickInterval = .01f,
+                timeSinceTick = 1f,
+                filter = TargetFilter.EnemyAlive
+            },
+            new Position { x = 0f, y = 0f, z = 0f });
+        var damageRoot = new SystemRoot(store);
+        damageRoot.Add(new GroundAreaPeriodicDamageSystem());
+        damageRoot.Update(new UpdateTick(.05f, .2f));
+        Check.That(store.Query<DamageRequest>().Count == 0, "periodic damage is skipped without a caster");
     }
 
     private sealed class ThemePanel : UIPanel
@@ -2423,7 +2484,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- B tick 中断异常 ----------------
 
-    /// <summary>B1：RemoveByKey 不在查询循环内做结构变更。</summary>
+    /// <summary>B1：RemoveByKey 不在查询循环内做结构变更�?/summary>
     private static void RemoveByKeyOutsideQuery()
     {
         var store = Game.Store;
@@ -2451,7 +2512,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>B2：无来源的近战伤害正常结算，不影响同轮其他请求。</summary>
+    /// <summary>B2：无来源的近战伤害正常结算，不影响同轮其他请求�?/summary>
     private static void SourcelessDamage()
     {
         var store = new EntityStore();
@@ -2477,7 +2538,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<DamageRequest>().Count == 0, "no request is left behind");
     }
 
-    /// <summary>B3：同步处理器抛异常后请求仍被删除，不会下一轮重放。</summary>
+    /// <summary>B3：同步处理器抛异常后请求仍被删除，不会下一轮重放�?/summary>
     private static void SyncRequestDeletedOnThrow()
     {
         UISyncBridge.Reset();
@@ -2506,7 +2567,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- C 死亡 / 生命 ----------------
 
-    /// <summary>C1：没有 Health 属性的存活单位不会被 0 伤害击杀；有生命的单位照常死亡。</summary>
+    /// <summary>C1：没�?Health 属性的存活单位不会�?0 伤害击杀；有生命的单位照常死亡�?/summary>
     private static void NoHealthNotKilled()
     {
         var store = new EntityStore();
@@ -2523,7 +2584,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(!UnitHelper.IsAlive(mortal), "a unit whose Health reaches zero dies");
     }
 
-    /// <summary>C2：尸体不回血、不回蓝、不被治疗；存活单位照常回复。</summary>
+    /// <summary>C2：尸体不回血、不回蓝、不被治疗；存活单位照常回复�?/summary>
     private static void CorpseNoRegenNoHeal()
     {
         var store = new EntityStore();
@@ -2556,7 +2617,7 @@ internal static class RuntimeCorrectnessRegression
             "the heal request is dropped without an event");
     }
 
-    /// <summary>C3：复活与出池时 ECS 生命回满，复活后第一次受击不会直接死亡。</summary>
+    /// <summary>C3：复活与出池�?ECS 生命回满，复活后第一次受击不会直接死亡�?/summary>
     private static void RebornAndPoolRestoreHealth()
     {
         var store = new EntityStore();
@@ -2590,7 +2651,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(AttributeHelper.GetCurrent(pooled, AttributeHelper.Health), 80, "acquiring from the pool restores health");
     }
 
-    /// <summary>C4：光环不作用于死亡目标；owner 死亡时回收全部贡献。</summary>
+    /// <summary>C4：光环不作用于死亡目标；owner 死亡时回收全部贡献�?/summary>
     private static void AuraSkipsDead()
     {
         var store = new EntityStore();
@@ -2618,7 +2679,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<Buff>().Count == 0, "a dead owner stops the aura");
     }
 
-    /// <summary>C5：闪电链不跳向尸体。</summary>
+    /// <summary>C5：闪电链不跳向尸体�?/summary>
     private static void ChainSkipsCorpse()
     {
         var store = new EntityStore();
@@ -2646,7 +2707,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(targets.Count == 1 && targets[0] == first, "the chain stops instead of jumping to a corpse");
     }
 
-    /// <summary>C6：最终值下降后当前值向下夹紧，过期护盾不再吸收。</summary>
+    /// <summary>C6：最终值下降后当前值向下夹紧，过期护盾不再吸收�?/summary>
     private static void CurrentClampedWhenMaxDrops()
     {
         var store = new EntityStore();
@@ -2667,7 +2728,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- R 审查缺陷 ----------------
 
-    /// <summary>R1：Buff 型持续伤害每跳扣血并产生 DamageEvent。</summary>
+    /// <summary>R1：Buff 型持续伤害每跳扣血并产�?DamageEvent�?/summary>
     private static void BuffDotDealsDamage()
     {
         var store = new EntityStore();
@@ -2700,7 +2761,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<DamageRequest>().Count == 0, "dot request settles in the same update");
     }
 
-    /// <summary>R2：网格重建之间被删除的实体不得让空间查询抛异常。</summary>
+    /// <summary>R2：网格重建之间被删除的实体不得让空间查询抛异常�?/summary>
     private static void SpatialQuerySkipsDeleted()
     {
         var store = new EntityStore();
@@ -2721,7 +2782,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(!rect.Contains(gone), "deleted entity excluded from rect query");
     }
 
-    /// <summary>R4：最终值被压成负数时，扣血与治疗不再抛异常，当前值归零并进入死亡。</summary>
+    /// <summary>R4：最终值被压成负数时，扣血与治疗不再抛异常，当前值归零并进入死亡�?/summary>
     private static void NegativeFinalDoesNotThrow()
     {
         var store = new EntityStore();
@@ -2751,7 +2812,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<UnitDiedEvent>().Count == 1, "death broadcasts exactly one event");
     }
 
-    /// <summary>R4：负生命恢复把生命压到 0 时同样进入死亡，不留下零血存活单位。</summary>
+    /// <summary>R4：负生命恢复把生命压�?0 时同样进入死亡，不留下零血存活单位�?/summary>
     private static void NegativeRegenDepletionKills()
     {
         var store = new EntityStore();
@@ -2768,13 +2829,13 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<UnitDiedEvent>().Count == 1, "regen death broadcasts one event");
     }
 
-    /// <summary>R5：同步数值编解码固定用不变区域，异区编码后仍能一致解码。</summary>
+    /// <summary>R5：同步数值编解码固定用不变区域，异区编码后仍能一致解码�?/summary>
     private static void SyncFormatIsCultureIndependent()
     {
         var original = CultureInfo.CurrentCulture;
         try
         {
-            // 瑞典语区负号是 U+2212，旧实现在该区写出的数据无法被中文区解析
+            // 瑞典语区负号�?U+2212，旧实现在该区写出的数据无法被中文区解析
             CultureInfo.CurrentCulture = new CultureInfo("sv-SE");
             var encodedFloat = SyncHelper.EncodeFloat(-1.5f);
             var encodedInt = SyncHelper.EncodeInt(-15);
@@ -2793,8 +2854,8 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    // ---------------- D Buff / 属性贡献 ----------------
-    /// <summary>D1：永久可叠层 Buff 重复施加时叠层。</summary>
+    // ---------------- D Buff / 属性贡�?----------------
+    /// <summary>D1：永久可叠层 Buff 重复施加时叠层�?/summary>
     private static void PermanentBuffStacks()
     {
         var store = new EntityStore();
@@ -2804,7 +2865,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(BuffHelper.GetBuffStacks(unit, "permanent-stack") == 2, "a permanent stackable buff stacks");
     }
 
-    /// <summary>D2：同 buffId 作用于不同属性时各自成立；按 buffId 移除全部。</summary>
+    /// <summary>D2：同 buffId 作用于不同属性时各自成立；按 buffId 移除全部�?/summary>
     private static void SameBuffIdDifferentAttrs()
     {
         var store = new EntityStore();
@@ -2825,7 +2886,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(store.Query<Buff>().Count == 0, "removing by id removes every instance");
     }
 
-    /// <summary>D3：移除技能（销毁或保留）后其属性贡献被回收。</summary>
+    /// <summary>D3：移除技能（销毁或保留）后其属性贡献被回收�?/summary>
     private static void AbilityContributionRemoved()
     {
         var store = new EntityStore();
@@ -2856,7 +2917,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- E 效果 / 弹道 ----------------
 
-    /// <summary>E1：抛物线弹道按固定起点推进，到达时回到起点高度。</summary>
+    /// <summary>E1：抛物线弹道按固定起点推进，到达时回到起点高度�?/summary>
     private static void ParabolicProjectile()
     {
         var store = new EntityStore();
@@ -2881,7 +2942,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(effect.GetComponent<Position>().z, 0, "the arc lands at the start height", .01);
     }
 
-    /// <summary>E2：线形搜索父效果不自行结算，主目标只受一次伤害。</summary>
+    /// <summary>E2：线形搜索父效果不自行结算，主目标只受一次伤害�?/summary>
     private static void LineParentDoesNotSettle()
     {
         var store = new EntityStore();
@@ -2906,7 +2967,7 @@ internal static class RuntimeCorrectnessRegression
         Check.That(hits == 1, $"the primary target is hit once (hits={hits})");
     }
 
-    /// <summary>E3：子效果目标坐标取命中目标位置。</summary>
+    /// <summary>E3：子效果目标坐标取命中目标位置�?/summary>
     private static void ChildEffectTargetPosition()
     {
         var store = new EntityStore();
@@ -2919,7 +2980,7 @@ internal static class RuntimeCorrectnessRegression
         Check.Near(info.targetY, 40, "child target Y is the hit position");
     }
 
-    /// <summary>E4：效果管线把请求与事件写入效果/目标所属 Store。</summary>
+    /// <summary>E4：效果管线把请求与事件写入效�?目标所�?Store�?/summary>
     private static void EffectPipelineUsesOwnerStore()
     {
         var store = new EntityStore();
@@ -2951,7 +3012,7 @@ internal static class RuntimeCorrectnessRegression
             "the buff and its event are written to the target store");
     }
 
-    /// <summary>E5：地面周期伤害保留余数；引导整数倍时长触发完整 tick 次数。</summary>
+    /// <summary>E5：地面周期伤害保留余数；引导整数倍时长触发完�?tick 次数�?/summary>
     private static void PeriodicTiming()
     {
         var store = new EntityStore();
@@ -2995,7 +3056,7 @@ internal static class RuntimeCorrectnessRegression
 
     // ---------------- F 维护 ----------------
 
-    /// <summary>F1：自定义筛选回调内嵌套查询不影响外层结果。</summary>
+    /// <summary>F1：自定义筛选回调内嵌套查询不影响外层结果�?/summary>
     private static void GroupQueryReentrant()
     {
         var store = new EntityStore();
@@ -3021,14 +3082,14 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>F2：主计时器启动路径不向控制台输出调试信息（源码断言）。</summary>
+    /// <summary>F2：主计时器启动路径不向控制台输出调试信息（源码断言）�?/summary>
     private static void BootstrapHasNoDebugOutput()
     {
         var source = CompilationTest.Read("War3Frame/Src/Systems/Native/War3NativeBootstrap.cs");
         Check.That(!source.Contains("Console.WriteLine", StringComparison.Ordinal), "bootstrap has no Console.WriteLine");
     }
 
-    /// <summary>F3：输入根为空时积压输入被丢弃，不会在之后的根上触发点击或双击。</summary>
+    /// <summary>F3：输入根为空时积压输入被丢弃，不会在之后的根上触发点击或双击�?/summary>
     private static void PumpDropsInputWithoutRoot()
     {
         UIHitRegistry.Reset();
@@ -3064,7 +3125,7 @@ internal static class RuntimeCorrectnessRegression
         }
     }
 
-    /// <summary>F4：同一轮两件物品抢同一槽位，只挂载一件，另一件保留在地面且视觉不变。</summary>
+    /// <summary>F4：同一轮两件物品抢同一槽位，只挂载一件，另一件保留在地面且视觉不变�?/summary>
     private static void PickupSameSlot()
     {
         var store = new EntityStore();
@@ -3102,7 +3163,7 @@ internal static class RuntimeCorrectnessRegression
         return root;
     }
 
-    /// <summary>按生命周期判定死亡，避免依赖框架内部 helper。</summary>
+    /// <summary>按生命周期判定死亡，避免依赖框架内部 helper�?/summary>
     private static bool IsDead(Entity unit)
         => unit.TryGetComponent<UnitLifeState>(out var state) && state.lifePhase == UnitLifecyclePhase.Death;
 

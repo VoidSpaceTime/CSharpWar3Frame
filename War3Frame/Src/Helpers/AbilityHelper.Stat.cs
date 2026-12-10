@@ -96,9 +96,12 @@ public static partial class AbilityHelper
             : CreateStat(ability, typeId, baseValue, currentValue);
     }
 
-    /// <summary>获取技能属性实体</summary>
+    /// <summary>获取技能属性实体；技能已删除时返回 null，与空实体读数约定一致。</summary>
     public static Entity? GetStat(Entity ability, int typeId)
     {
+        if (ability.IsNull)
+            return null;
+
         var relations = ability.GetRelations<HasAbilityStat>();
         foreach (ref var relation in relations)
         {

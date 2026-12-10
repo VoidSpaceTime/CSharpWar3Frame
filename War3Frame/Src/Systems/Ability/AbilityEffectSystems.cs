@@ -696,6 +696,13 @@ public class AreaSearchSystem : QuerySystem<AreaSearchData, EffectSource, Effect
             || !effectEntity.TryGetComponent<EffectTargetInfo>(out var target))
             return;
 
+        // 施法者已删除时没有有效的队伍过滤上下文：本步直接完成，交给清理系统回收。
+        if (source.caster.IsNull)
+        {
+            effectEntity.AddTag<EffectCompleted>();
+            return;
+        }
+
         var sourceAbility = source.ability;
         var radius = EffectFormulaRegistry.Resolve(
             source.caster,
@@ -764,7 +771,8 @@ public class LineSearchSystem : QuerySystem<LineSearchData, EffectSource, Effect
             || !effectEntity.TryGetComponent<EffectTargetInfo>(out var target))
             return;
 
-        if (!source.caster.TryGetComponent<Position>(out var casterPos))
+        // 施法者已删除时没有有效起点与队伍上下文：本步不再生成目标，直接完成。
+        if (source.caster.IsNull || !source.caster.TryGetComponent<Position>(out var casterPos))
         {
             effectEntity.AddTag<EffectCompleted>();
             return;
@@ -859,6 +867,13 @@ public class GroundAreaCreateSystem : QuerySystem<GroundAreaCreateData, EffectSo
     {
         if (effectEntity.IsNull)
             return;
+
+        // 施法者已删除：不再创建依赖其队伍/属性上下文的区域，标记完成交清理系统回收。
+        if (source.caster.IsNull)
+        {
+            EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(GroundAreaCreateData));
+            return;
+        }
 
         var sourceAbility = source.ability;
         var legacyRadius = create.radius;
@@ -1453,6 +1468,10 @@ public class GroundAreaPeriodicDamageSystem : QuerySystem<GroundAreaData, Ground
             ref GroundAreaPeriodicDamageData damage, ref Position position, Entity areaEntity) =>
         {
             if (!damage.enabled)
+                return;
+
+            // 施法者已删除：区域保留到 Duration 结束，但不再结算周期伤害。
+            if (source.caster.IsNull)
                 return;
 
             damage.timeSinceTick += Tick.deltaTime;
