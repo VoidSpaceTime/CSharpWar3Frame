@@ -14,52 +14,81 @@ public sealed class SystemGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor Invalid = new("WFGEN003", "Invalid system registration", "System '{0}': {1}", "Registration", DiagnosticSeverity.Error, true);
     private static readonly DiagnosticDescriptor External = new("WFGEN004", "External system registration unsupported", "System '{0}' must join the framework's ordered registration; consumer SystemRegister cannot be appended after event cleanup", "Registration", DiagnosticSeverity.Error, true);
 
+    private readonly struct SystemEntry
+    {
+        public readonly string Type;
+        public readonly int Kind;
+        public readonly int Order;
+        public readonly bool IsRuntime;
+        public readonly string? Error;
+        public readonly Location? Location;
+
+        public SystemEntry(string type, int kind, int order, bool isRuntime, string? error, Location? location)
+        {
+            Type = type;
+            Kind = kind;
+            Order = order;
+            IsRuntime = isRuntime;
+            Error = error;
+            Location = location;
+        }
+    }
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var systems = context.SyntaxProvider.ForAttributeWithMetadataName("War3Frame.Systems.SystemRegisterAttribute",
-            static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
-            static (ctx, _) => (INamedTypeSymbol)ctx.TargetSymbol)
-            .Where(static symbol => symbol.TypeKind == TypeKind.Class).Collect();
-        context.RegisterSourceOutput(context.CompilationProvider.Combine(systems),
+                static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
+                static (ctx, _) =>
+                {
+                    var symbol = (INamedTypeSymbol)ctx.TargetSymbol;
+                    var compilation = ctx.SemanticModel.Compilation;
+                    var attribute = ctx.Attributes[0];
+                    var kind = attribute.ConstructorArguments[0].Value as int?;
+                    var order = attribute.ConstructorArguments.Length > 1 ? (int)attribute.ConstructorArguments[1].Value! : 1;
+                    var type = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                    var isRuntime = SymbolEqualityComparer.Default.Equals(
+                        attribute.AttributeClass?.ContainingAssembly, compilation.Assembly);
+
+                    var error = RegistrationSymbols.ConstructionError(symbol, compilation);
+                    if (symbol.IsRecord) error = "record systems are not supported";
+                    var current = symbol.BaseType;
+                    while (current != null && current.ToDisplayString() != "Friflo.Engine.ECS.Systems.BaseSystem")
+                        current = current.BaseType;
+                    if (current == null) error = "must derive from BaseSystem";
+                    if (kind is not (0 or 1)) error = "unsupported SystemKind";
+
+                    return new SystemEntry(type, kind ?? -1, order, isRuntime, error,
+                        symbol.Locations.FirstOrDefault());
+                })
+            .Collect();
+
+        // 只传递一个布尔值判断是否框架自身编译，避免把整个 Compilation 作为输出输入。
+        var runtime = context.CompilationProvider.Select(static (compilation, _) =>
+            compilation.GetTypeByMetadataName("War3Frame.Systems.SystemRegisterAttribute") is { } attribute
+            && SymbolEqualityComparer.Default.Equals(attribute.ContainingAssembly, compilation.Assembly));
+
+        context.RegisterSourceOutput(systems.Combine(runtime),
             static (ctx, input) => Generate(ctx, input.Left, input.Right));
     }
 
-    private static void Generate(SourceProductionContext context, Compilation compilation, ImmutableArray<INamedTypeSymbol> systems)
+    private static void Generate(SourceProductionContext context, ImmutableArray<SystemEntry> entries, bool isRuntime)
     {
-        var attribute = compilation.GetTypeByMetadataName("War3Frame.Systems.SystemRegisterAttribute");
-        if (attribute == null) return;
-        var isRuntime = SymbolEqualityComparer.Default.Equals(attribute.ContainingAssembly, compilation.Assembly);
-        var entries = systems.Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>().Select(s => new
-        {
-            Symbol = s,
-            Type = s.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            Attribute = s.GetAttributes().First(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, attribute))
-        }).Select(e => new
-        {
-            e.Symbol, e.Type,
-            Kind = e.Attribute.ConstructorArguments[0].Value as int?,
-            Order = e.Attribute.ConstructorArguments.Length > 1 ? (int)e.Attribute.ConstructorArguments[1].Value! : 1
-        }).OrderBy(e => e.Order).ThenBy(e => e.Type, StringComparer.Ordinal);
+        var ordered = entries.OrderBy(e => e.Order).ThenBy(e => e.Type, StringComparer.Ordinal);
         var output = new StringBuilder("// <auto-generated/>\n#nullable enable\nnamespace War3Frame;\npublic static partial class Game\n{\n    static partial void RegisterGeneratedSystems()\n    {\n");
-        foreach (var entry in entries)
+        foreach (var entry in ordered)
         {
-            if (!isRuntime)
+            if (!entry.IsRuntime)
             {
-                context.ReportDiagnostic(Diagnostic.Create(External, entry.Symbol.Locations.FirstOrDefault(), entry.Type));
+                context.ReportDiagnostic(Diagnostic.Create(External, entry.Location, entry.Type));
                 continue;
             }
-            var error = RegistrationSymbols.ConstructionError(entry.Symbol, compilation);
-            // 记录类不能作为系统：其声明基类即使是普通系统，也不得生成注册代码。
-            if (entry.Symbol.IsRecord) error = "record systems are not supported";
-            var current = entry.Symbol.BaseType;
-            while (current != null && current.ToDisplayString() != "Friflo.Engine.ECS.Systems.BaseSystem") current = current.BaseType;
-            if (current == null) error = "must derive from BaseSystem";
-            if (entry.Kind is not (0 or 1)) error = "unsupported SystemKind";
-            if (error != null)
+
+            if (entry.Error != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Invalid, entry.Symbol.Locations.FirstOrDefault(), entry.Type, error));
+                context.ReportDiagnostic(Diagnostic.Create(Invalid, entry.Location, entry.Type, entry.Error));
                 continue;
             }
+
             output.Append("        Root.Add(new ").Append(entry.Type).Append(entry.Kind == 1 ? "(), 0f);\n" : "());\n");
         }
         output.Append("    }\n}\npublic static class GeneratedSystemRegistrationMarker { }\n");

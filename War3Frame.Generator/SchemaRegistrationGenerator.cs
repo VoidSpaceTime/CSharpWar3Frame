@@ -11,8 +11,8 @@ namespace War3Frame.Generator;
 
 /// <summary>
 /// NativeAOT 组件类型注册生成器。
-/// 扫描当前编译单元的 ECS 类型声明，产出确定顺序的 Friflo 注册清单；
-/// AOT 下缺少该清单会在 <c>StructInfo&lt;T&gt;</c> 静态构造时抛 IComponent type not found。
+/// 扫描当前编译单元的 ECS 类型声明，产出确定顺序的 Friflo 注册清单。
+/// AOT 下缺少该清单会在 <c>StructInfo&lt;T&gt;</c> 静态构造时报 IComponent type not found。
 /// </summary>
 [Generator]
 public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
@@ -34,48 +34,72 @@ public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
     /// <summary>关系接口元数据名，需要额外取出 TKey。</summary>
     private const string RelationInterface = "Friflo.Engine.ECS.IRelation";
 
+    private readonly struct SchemaEntry
+    {
+        public readonly string Register;
+        public readonly string Type;
+        public readonly string? Key;
+        public readonly string? Error;
+        public readonly Location? Location;
+
+        public SchemaEntry(string register, string type, string? key, string? error, Location? location)
+        {
+            Register = register;
+            Type = type;
+            Key = key;
+            Error = error;
+            Location = location;
+        }
+    }
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var declarations = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is TypeDeclarationSyntax,
-                static (ctx, _) => ctx.SemanticModel.GetDeclaredSymbol((TypeDeclarationSyntax)ctx.Node) as INamedTypeSymbol)
-            .Where(static symbol => symbol != null)
+                static (ctx, _) =>
+                {
+                    if (ctx.SemanticModel.GetDeclaredSymbol((TypeDeclarationSyntax)ctx.Node) is not INamedTypeSymbol symbol)
+                        return (SchemaEntry?)null;
+
+                    var kind = Classify(symbol);
+                    if (kind == null)
+                        return null;
+
+                    var compilation = ctx.SemanticModel.Compilation;
+                    var display = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                    var error = ValidationError(symbol, kind.Value.Register, compilation);
+                    return new SchemaEntry(kind.Value.Register, display, kind.Value.Key, error,
+                        symbol.Locations.FirstOrDefault());
+                })
+            .Where(static entry => entry.HasValue)
+            .Select(static (entry, _) => entry!.Value)
             .Collect();
 
-        context.RegisterSourceOutput(context.CompilationProvider.Combine(declarations),
+        var runtime = context.CompilationProvider.Select(static (compilation, _) =>
+            compilation.GetTypeByMetadataName("War3Frame.Game") is { } game
+            && SymbolEqualityComparer.Default.Equals(game.ContainingAssembly, compilation.Assembly));
+
+        context.RegisterSourceOutput(declarations.Combine(runtime),
             static (ctx, input) => Generate(ctx, input.Left, input.Right));
     }
 
     /// <summary>生成框架侧 partial 或消费者侧 registrar；两者互斥。</summary>
-    private static void Generate(SourceProductionContext context, Compilation compilation,
-        ImmutableArray<INamedTypeSymbol?> declarations)
+    private static void Generate(SourceProductionContext context, ImmutableArray<SchemaEntry> declarations, bool isRuntime)
     {
-        // IComponent 来自 Friflo 程序集，不能用来判断"当前是不是框架"；改用框架自身类型。
-        var game = compilation.GetTypeByMetadataName("War3Frame.Game");
-        var component = compilation.GetTypeByMetadataName("Friflo.Engine.ECS.IComponent");
-        if (component == null) return;
-
-        var isRuntime = game != null && SymbolEqualityComparer.Default.Equals(game.ContainingAssembly, compilation.Assembly);
         var entries = new List<(string Register, string Type, string? Key)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var symbol in declarations.Where(static s => s != null).Cast<INamedTypeSymbol>()
-                     .OrderBy(static s => s.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal))
+        foreach (var declaration in declarations.OrderBy(static e => e.Type, StringComparer.Ordinal))
         {
-            var display = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            if (!seen.Add(display)) continue;
+            if (!seen.Add(declaration.Type))
+                continue;
 
-            var kind = Classify(symbol);
-            if (kind == null) continue;
-
-            var error = ValidationError(symbol, kind.Value.Register, compilation);
-            if (error != null)
+            if (declaration.Error != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Invalid, symbol.Locations.FirstOrDefault(), display, error));
+                context.ReportDiagnostic(Diagnostic.Create(Invalid, declaration.Location, declaration.Type, declaration.Error));
                 continue;
             }
 
-            entries.Add((kind.Value.Register, display, kind.Value.Key));
+            entries.Add((declaration.Register, declaration.Type, declaration.Key));
         }
 
         var output = new StringBuilder("// <auto-generated/>\n#nullable enable\n");
@@ -85,7 +109,6 @@ public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
             output.Append("        if (global::System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported) return;\n");
             output.Append("        var aot = new global::Friflo.Engine.ECS.NativeAOT();\n");
             AppendRegistrations(output, entries);
-            // schema 全局只能创建一次，统一由框架侧收尾。
             output.Append("        aot.CreateSchema();\n");
             output.Append("    }\n}\npublic static class GeneratedSchemaRegistrationMarker { }\n");
             context.AddSource("Game.SchemaRegistration.g.cs", SourceText.From(output.ToString(), Encoding.UTF8));
@@ -97,7 +120,6 @@ public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
         output.Append("        _registered = true;\n");
         output.Append("        var aot = new global::Friflo.Engine.ECS.NativeAOT();\n");
         AppendRegistrations(output, entries);
-        // 消费者只注册不建 schema；schema 由框架在 ECSInit 内统一创建。
         output.Append("    }\n}\n");
         context.AddSource("ProjectSchemaRegistration.g.cs", SourceText.From(output.ToString(), Encoding.UTF8));
     }

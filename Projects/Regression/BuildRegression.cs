@@ -38,6 +38,7 @@ internal static class BuildRegression
         tests.Add(new("build", "platform-independent-properties", PlatformIndependentProperties));
         tests.Add(new("build", "publish-literal-paths", PublishLiteralPaths));
         tests.Add(new("build", "run-honors-cancellation", RunHonorsCancellation));
+        tests.Add(new("build", "native-path-shortens-non-ascii", NativePathShortensNonAscii));
     }
 
     /// <summary>用生产参数实际发布，验证字面路径、资源清单与缓存重建。</summary>
@@ -168,7 +169,7 @@ internal static class BuildRegression
                 Check.That(output.Contains("boolean IsNative = " + native), $"{name}/{mode} writes legal boolean IsNative");
                 Check.That(!output.Contains("bool IsNative"), $"{name}/{mode} never writes bool IsNative");
                 Check.That(output.Contains("string ModuleName = \"" + (mode == BuildModeEnum.Release ? "project.dll" : "BridgeToJIT.dll") + "\""), $"{name}/{mode} selects module");
-                Check.That(output.Contains("string ModulePath = \"" + Path.GetFullPath(Path.Combine(manager.BuildDstPath, "map")).Replace("\\", "\\\\") + "\""), $"{name}/{mode} points to build directory");
+                Check.That(output.Contains("string ModulePath = \"" + NativePath.Shorten(Path.GetFullPath(Path.Combine(manager.BuildDstPath, "map"))).Replace("\\", "\\\\") + "\""), $"{name}/{mode} points to build directory");
                 Check.That(!Regex.IsMatch(output, "(?<!\r)\n") && !Regex.IsMatch(output, "\r(?!\n)"), $"{name}/{mode} preserves CRLF");
             }
         }
@@ -447,7 +448,7 @@ internal static class BuildRegression
             if (success)
             {
                 var callback = File.ReadAllText(Path.Combine(manager.BuildDstPath, "map", "callback"));
-                Check.That(callback.Contains(Path.GetFullPath(Path.Combine(manager.BuildDstPath, "map")).Replace("\\", "\\\\")), "callback still points to stable build directory");
+                Check.That(callback.Contains(NativePath.Shorten(Path.GetFullPath(Path.Combine(manager.BuildDstPath, "map"))).Replace("\\", "\\\\")), "callback still points to stable build directory");
             }
         }
     }
@@ -537,6 +538,22 @@ internal static class BuildRegression
 
         var result = await fixture.Manager.Run(false, true, cancellation.Token);
         Check.That(!result && calls == 0, "a canceled run starts no child process and reports failure");
+    }
+
+    private static void NativePathShortensNonAscii()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "war3frame-中文-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var shortPath = NativePath.Shorten(root);
+            Check.That(!string.IsNullOrEmpty(shortPath) && Directory.Exists(shortPath),
+                "non-ASCII build directory remains loadable through the native path helper");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
 
     private static async Task AssetCompilation()

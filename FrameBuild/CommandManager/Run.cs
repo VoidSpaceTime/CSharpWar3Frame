@@ -98,7 +98,8 @@ public partial class CommandManager
             .Select(item => $"缺少 {item.Name} 声明，期望：{item.Expected}").ToList();
         if (missing.Count > 0)
             throw new InvalidDataException($"callback {string.Join("；", missing)}（{source}）");
-        var escapedPath = Path.GetFullPath(Path.Combine(BuildDstPath, "map")).Replace("\\", "\\\\");
+        Directory.CreateDirectory(Path.Combine(BuildDstPath, "map"));
+        var escapedPath = NativePath.Shorten(Path.GetFullPath(Path.Combine(BuildDstPath, "map"))).Replace("\\", "\\\\");
         content = ModulePathRegex.Replace(content, _ => "string ModulePath = \"" + escapedPath + "\"");
         content = ModuleNameRegex.Replace(content, _ => "string ModuleName = \"" + (BuildMode == BuildModeEnum.Release ? "project.dll" : "BridgeToJIT.dll") + "\"");
         content = IsNativeRegex.Replace(content, _ => "boolean IsNative = " + (BuildMode == BuildModeEnum.Release ? "true" : "false"));

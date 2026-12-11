@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
@@ -17,54 +18,93 @@ public sealed class UnitTemplateGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor Duplicate = new("WFGEN002", "Duplicate template name", "Duplicate {0} name '{1}' in this assembly", "Registration", DiagnosticSeverity.Error, true);
     private static readonly string[] Registries = { "UnitTemplate", "AbilityTemplate", "ItemTemplate" };
 
+    private readonly struct TemplateEntry
+    {
+        public readonly string Registry;
+        public readonly string Name;
+        public readonly string Type;
+        public readonly string? Error;
+        public readonly Location? Location;
+
+        public TemplateEntry(string registry, string name, string type, string? error, Location? location)
+        {
+            Registry = registry;
+            Name = name;
+            Type = type;
+            Error = error;
+            Location = location;
+        }
+    }
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var classes = context.SyntaxProvider.CreateSyntaxProvider(
-            static (node, _) => node is TypeDeclarationSyntax { AttributeLists.Count: > 0 }
-                                && node is (ClassDeclarationSyntax or RecordDeclarationSyntax),
-            static (ctx, _) => ctx.SemanticModel.GetDeclaredSymbol((TypeDeclarationSyntax)ctx.Node) as INamedTypeSymbol)
-            .Where(static symbol => symbol is { TypeKind: TypeKind.Class }).Collect();
-        context.RegisterSourceOutput(context.CompilationProvider.Combine(classes),
+        var unit = CreateEntries(context, "War3Frame.TemplateInit.UnitTemplateAttribute");
+        var ability = CreateEntries(context, "War3Frame.TemplateInit.AbilityTemplateAttribute");
+        var item = CreateEntries(context, "War3Frame.TemplateInit.ItemTemplateAttribute");
+
+        var entries = unit.Collect().Combine(ability.Collect()).Combine(item.Collect())
+            .Select(static (input, _) => input.Left.Left.AddRange(input.Left.Right).AddRange(input.Right));
+        var runtime = context.CompilationProvider.Select(static (compilation, _) =>
+            compilation.GetTypeByMetadataName("War3Frame.TemplateInit.UnitTemplate") is { } registry
+            && SymbolEqualityComparer.Default.Equals(registry.ContainingAssembly, compilation.Assembly));
+
+        context.RegisterSourceOutput(entries.Combine(runtime),
             static (ctx, input) => Generate(ctx, input.Left, input.Right));
     }
 
-    private static void Generate(SourceProductionContext context, Compilation compilation, ImmutableArray<INamedTypeSymbol?> classes)
+    private static IncrementalValuesProvider<TemplateEntry> CreateEntries(
+        IncrementalGeneratorInitializationContext context, string attributeMetadataName)
     {
-        var registry = compilation.GetTypeByMetadataName("War3Frame.TemplateInit.UnitTemplate");
-        if (registry == null) return;
-        var isRuntime = SymbolEqualityComparer.Default.Equals(registry.ContainingAssembly, compilation.Assembly);
-        var entries = classes.Where(c => c != null).Cast<INamedTypeSymbol>()
-            .GroupBy(c => c.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal)
-            .Select(g => g.First()).SelectMany(c => c.GetAttributes().Select(a => new { Symbol = c, Attribute = a }))
-            .Where(e => Registries.Any(r => e.Attribute.AttributeClass?.ToDisplayString() == "War3Frame.TemplateInit." + r + "Attribute"))
-            .Select(e => new
+        return context.SyntaxProvider.ForAttributeWithMetadataName(attributeMetadataName,
+            static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
+            static (ctx, _) =>
             {
-                e.Symbol,
-                Registry = e.Attribute.AttributeClass!.Name.Replace("Attribute", ""),
-                Name = e.Attribute.ConstructorArguments.FirstOrDefault().Value as string,
-                Type = e.Symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-            }).OrderBy(e => e.Registry, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal).ToArray();
-        var valid = new System.Collections.Generic.List<(string Registry, string Name, string Type)>();
-        foreach (var entry in entries)
+                var symbol = (INamedTypeSymbol)ctx.TargetSymbol;
+                var compilation = ctx.SemanticModel.Compilation;
+                var attribute = ctx.Attributes[0];
+                var registry = attribute.AttributeClass!.Name.Replace("Attribute", "");
+                var name = attribute.ConstructorArguments.FirstOrDefault().Value as string ?? string.Empty;
+                var type = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+                var error = RegistrationSymbols.ConstructionError(symbol, compilation);
+                var contract = compilation.GetTypeByMetadataName("War3Frame.TemplateInit.I" + registry);
+                if (string.IsNullOrWhiteSpace(name))
+                    error = "name must not be empty";
+                else if (!symbol.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, contract)))
+                    error = "must implement I" + registry;
+                else if (registry == "AbilityTemplate" && name.StartsWith("__item_inline__:", StringComparison.Ordinal))
+                    error = "name uses a reserved framework prefix";
+
+                return new TemplateEntry(registry, name, type, error, symbol.Locations.FirstOrDefault());
+            });
+    }
+
+    private static void Generate(SourceProductionContext context, ImmutableArray<TemplateEntry> entries, bool isRuntime)
+    {
+        var deduped = entries
+            .GroupBy(static e => (e.Type, e.Registry, e.Name))
+            .Select(static g => g.First())
+            .OrderBy(static e => e.Registry, StringComparer.Ordinal)
+            .ThenBy(static e => e.Name, StringComparer.Ordinal)
+            .ThenBy(static e => e.Type, StringComparer.Ordinal)
+            .ToArray();
+
+        var valid = new List<TemplateEntry>();
+        foreach (var entry in deduped)
         {
-            var error = RegistrationSymbols.ConstructionError(entry.Symbol, compilation);
-            var contract = compilation.GetTypeByMetadataName("War3Frame.TemplateInit.I" + entry.Registry);
-            if (string.IsNullOrWhiteSpace(entry.Name)) error = "name must not be empty";
-            else if (!entry.Symbol.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, contract)))
-                error = "must implement I" + entry.Registry;
-            else if (entry.Registry == "AbilityTemplate" && entry.Name!.StartsWith("__item_inline__:", StringComparison.Ordinal))
-                error = "name uses a reserved framework prefix";
-            if (error != null)
+            if (entry.Error != null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Invalid, entry.Symbol.Locations.FirstOrDefault(), entry.Type, error));
+                context.ReportDiagnostic(Diagnostic.Create(Invalid, entry.Location, entry.Type, entry.Error));
                 continue;
             }
-            if (entries.Count(e => e.Registry == entry.Registry && e.Name == entry.Name) > 1)
+
+            if (deduped.Count(e => e.Registry == entry.Registry && e.Name == entry.Name) > 1)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Duplicate, entry.Symbol.Locations.FirstOrDefault(), entry.Registry, entry.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Duplicate, entry.Location, entry.Registry, entry.Name));
                 continue;
             }
-            valid.Add((entry.Registry, entry.Name!, entry.Type));
+
+            valid.Add(entry);
         }
 
         if (isRuntime)
