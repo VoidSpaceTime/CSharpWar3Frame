@@ -39,6 +39,7 @@ internal static class BuildRegression
         tests.Add(new("build", "publish-literal-paths", PublishLiteralPaths));
         tests.Add(new("build", "run-honors-cancellation", RunHonorsCancellation));
         tests.Add(new("build", "native-path-shortens-non-ascii", NativePathShortensNonAscii));
+        tests.Add(new("build", "callback-uses-loadable-non-ascii-path", CallbackUsesLoadableNonAsciiPath));
     }
 
     /// <summary>用生产参数实际发布，验证字面路径、资源清单与缓存重建。</summary>
@@ -554,6 +555,23 @@ internal static class BuildRegression
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static void CallbackUsesLoadableNonAsciiPath()
+    {
+        using var fixture = new Fixture();
+        var manager = fixture.Manager;
+        manager.BuildDstPath = Path.Combine(manager.Temp, "构建-中文-" + Guid.NewGuid().ToString("N"), manager.ProjectName);
+        var process = typeof(CommandManager).GetMethod("ProcessCallback", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        var succeeded = (bool)process.Invoke(manager, null)!;
+        Check.That(succeeded, "callback generation succeeds for a non-ASCII build directory");
+
+        var callback = File.ReadAllText(Path.Combine(manager.BuildDstPath, "map", "callback"));
+        var match = Regex.Match(callback, "string ModulePath = \"([^\"]*)\"");
+        Check.That(match.Success, "callback contains ModulePath");
+        var modulePath = match.Groups[1].Value.Replace("\\\\", "\\");
+        Check.That(Directory.Exists(modulePath), "callback ModulePath resolves to an existing directory");
     }
 
     private static async Task AssetCompilation()
