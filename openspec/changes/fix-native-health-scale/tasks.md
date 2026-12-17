@@ -15,5 +15,5 @@
 ## 2. 验证
 
 - [x] 2.1 `runtime` 41/41、`native-projection` 2/2、`build` 12/12、`correctness` 34/34
-- [ ] 2.2 客户端验证：用户于 2026-12-06 指示本轮不启动 War3，未执行；不记为通过
+- [x] 2.2 客户端验证（2026-12-11）：框架创建 `hfoo` 后 `GetUnitState(MAX_LIFE/MAX_MANA)` 持续读到 `10000/10000`；日志 `%TEMP%\war3frame-client.log` 记录 `health-scale: entity=1 maxLife=10000 maxMana=10000`
 - [x] 2.3 `openspec validate fix-native-health-scale --strict`；写 `summary.md`
