@@ -10,14 +10,9 @@ namespace War3Frame.Src.Systems;
 /// 施法请求处理系统，负责处理玩家或 AI 的施法意图。
 /// </summary>
 [SystemRegister(SystemKind.Immediate, 3)]
-public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSystem
+public class CastRequestSystem : QuerySystem<CastRequest, Position>
 {
     private readonly List<(Entity unit, CastRequest request, Position position)> _pending = new();
-
-    /// <summary>
-    /// 施法请求检查与启动的执行间隔。
-    /// </summary>
-    public float Interval { get; } = 0.02f;
 
     protected override void OnUpdate()
     {
@@ -76,6 +71,7 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>, ITimedSyste
         }
         else
         {
+            UnitHelper.CancelPendingMoveTask(unit);
             var commandToken = War3Frame.Src.Systems.Unit.MoveSystem.NextCommandToken();
             unit.AddComponent(new CastState
             {

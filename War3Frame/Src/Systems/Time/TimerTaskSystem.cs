@@ -18,7 +18,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
     protected override void OnUpdate()
     {
         // Friflo 禁止在 Query 迭代内增删组件/Tag（结构变更）：先收集，循环外统一应用。
-        var toDelete = new List<Entity>();
         var toMarkBuffExpired = new List<Entity>();
         var toRemoveTimer = new List<Entity>();
         var ownerStateUpdates = new List<(Entity owner, UnitLifeState state)>();
@@ -33,8 +32,8 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
 
             if (timer.owner.IsNull)
             {
-                // owner 已不存在时，计时任务没有继续推进的语义，直接回收。
-                toDelete.Add(entity);
+                // owner 已失效时计时任务不再推进；只回收计时组件，不删除承载实体。
+                toRemoveTimer.Add(entity);
                 return;
             }
 
@@ -83,12 +82,6 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
         });
 
         // ---- 循环外应用结构变更 ----
-        foreach (var entity in toDelete)
-        {
-            if (!entity.IsNull)
-                entity.DeleteEntity();
-        }
-
         foreach (var entity in toMarkBuffExpired)
         {
             if (!entity.IsNull)

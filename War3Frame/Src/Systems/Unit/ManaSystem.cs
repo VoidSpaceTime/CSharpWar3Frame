@@ -23,8 +23,9 @@ public class ManaSystem : QuerySystem<AttrValue, AttrTypeId, AttrOwner>
             float regen = flatRegen + val.finalValue * percentRegen;
 
             // 资源恢复只改 ECS current；原生魔法同步由 UnitNativeSystem 统一执行。
+            // final 为负时按 0 封顶，负回复同样不能把当前法力留在 0 以下。
             val.current += regen * Tick.deltaTime;
-            val.current = Math.Min(val.current, val.finalValue);
+            val.current = Math.Clamp(val.current, 0f, MathF.Max(0f, val.finalValue));
         });
     }
 }

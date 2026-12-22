@@ -296,15 +296,17 @@ UI 同步请求在分发后 SHALL 被删除，即使消费处理器抛出异常�
 - **THEN** 同步不抛异常，同轮其他特效正常获得原生句柄
 
 ### Requirement: 可选原生能力缺失时降级
-`War3Init` SHALL 在可选子系统依赖的原生能力不可用时跳过该子系统并继续完成初始化，且 MUST NOT 让整个初始化失败。
+`War3Init` SHALL 在可选子系统依赖的原生能力不可用时跳过该子系统并继续完成初始化，且 MUST NOT 让整个初始化失败。缺失 Dz/KK 的 DzAPI 时，同步注册、同步发送、客户端尺寸读取与 UI 事件注册必须按各自能力独立降级并输出诊断；不得调用地址为 0 的原生函数。
 
 #### Scenario: DzAPI 不可用
-- **WHEN** 客户端未加载 Dz/KK 插件，`DzTriggerRegisterMouseEventByCode` 地址为 0
-- **THEN** 跳过 UI 输入注册并输出一条警告，玩家实体、预置单位接管、攻击事件桥、同步接收与主计时器仍照常启动
+- **WHEN** 客户端未加载 Dz/KK 插件，`DzTriggerRegisterSyncData`、`DzGetClientWidth`、`DzGetClientHeight` 等 DzAPI 函数地址为 0
+- **THEN** 跳过原生同步 prefix 注册、跳过 UI 输入注册和客户端尺寸读取，输出警告
+- **AND** 玩家实体、预置单位接管、攻击事件桥、主计时器仍照常启动
+- **AND** `War3Init` 不抛异常
 
 #### Scenario: DzAPI 可用
 - **WHEN** 客户端已加载 Dz/KK 插件
-- **THEN** UI 输入按原行为注册鼠标、滚轮、移动与按键事件
+- **THEN** UI 输入按原行为注册鼠标、滚轮、移动与按键事件，UI 同步桥按既有注册规则工作
 
 ### Requirement: 弹道视觉按配置模型自动创建与销毁
 当 `ProjectileData.model` 非空且 `ProjectileData.effectEntity` 为空时，`ProjectileSystem` SHALL 在弹道启动帧按起点创建位置型特效实体（`EffectBase` + `Position`），并把该实体回写到 `effectEntity`。视觉实体 SHALL 随后按弹道位置逐帧同步，并在到达或过期时通过既有销毁链路收到销毁请求。若发射器实体带 `ProjectileModel` 且 `scale` 为有限正数，视觉实体的 `EffectBase.sizeScale` SHALL 使用该值。已显式提供 `effectEntity` 的弹道 MUST NOT 被重复创建视觉。
@@ -419,22 +421,28 @@ UI 同步请求在分发后 SHALL 被删除，即使消费处理器抛出异常�
 - **THEN** 不触发被动行为
 
 ### Requirement: 技能被动触发点覆盖命中、死亡、装备、卸下与周期
-`AbilityBehaviorTrigger` SHALL 支持 `OnHit`、`OnDeath`、`OnEquip`、`OnUnequip`、`Periodic`，Builder SHALL 提供对应入口。`OnHit` SHALL 在近战/远程伤害事实下触发伤害来源的技能，目标为被伤害单位；`OnDeath` SHALL 在 `UnitDiedEvent` 上触发死者技能，目标为击杀者（可能为空）；`OnEquip`/`OnUnequip` SHALL 在物品挂载/解除成功后触发拥有者技能，目标为拥有者；`Periodic` SHALL 按 `AbilityPeriodicState.interval` 周期触发。死亡拥有者 MUST NOT 触发任何被动行为。
+
+`AbilityBehaviorTrigger` SHALL 支持 `OnHit`、`OnDeath`、`OnEquip`、`OnUnequip`、`Periodic`，Builder SHALL 提供对应入口。`OnHit` SHALL 在近战/远程伤害事实下触发伤害来源的技能，目标为被伤害单位；`OnDeath` SHALL 在 `UnitHelper.KillUnit` 产生的 `UnitDiedEvent` 上触发死者技能，目标为击杀者（可能为空）；`OnEquip`/`OnUnequip` SHALL 在物品挂载/解除成功后触发拥有者技能，目标为拥有者；`Periodic` SHALL 按 `AbilityPeriodicState.interval` 周期触发。除该死亡事件上的 `OnDeath` 外，死亡拥有者 MUST NOT 触发被动行为。
+
+#### Scenario: KillUnit 触发亡语
+- **WHEN** 拥有 OnDeath 技能的 Alive 单位经 `KillUnit` 进入 Death 并广播 `UnitDiedEvent`
+- **THEN** 产生该 OnDeath 行为的效果
+- **AND** 不因此允许已死亡单位触发 OnHit、OnOwnerDamaged 或周期被动
 
 #### Scenario: 攻击命中
-- **WHEN** 拥有 `OnHit` 技能的单位以近战/远程造成伤害
+- **WHEN** 拥有 OnHit 技能的单位以近战/远程造成伤害
 - **THEN** 触发该技能行为，目标为被伤害单位
 
 #### Scenario: 拥有者死亡
-- **WHEN** 拥有 `OnDeath` 技能的单位死亡
+- **WHEN** 拥有 OnDeath 技能的单位死亡
 - **THEN** 触发该技能行为，目标为击杀者
 
 #### Scenario: 装备与卸下
 - **WHEN** 物品成功挂载或解除
-- **THEN** 拥有者技能分别触发 `OnEquip` / `OnUnequip`
+- **THEN** 拥有者技能分别触发 OnEquip / OnUnequip
 
 #### Scenario: 周期触发
-- **WHEN** 技能配置 `Periodic(interval)` 且时间达到间隔
+- **WHEN** 技能配置 Periodic(interval) 且时间达到间隔
 - **THEN** 触发一次行为，未到间隔时不触发
 
 ### Requirement: 技能被动连锁有深度上限
@@ -470,8 +478,66 @@ Buff 的周期伤害动作 SHALL 生成与其他伤害来源结构一致的 `Dam
 - **THEN** 后续推进或结算不抛异常，效果按完成/过期路径回收
 
 ### Requirement: 资源当前值夹紧容忍负的最终值
-写入资源属性当前值时 SHALL 以 `max(0, final)` 为上界；final 为负时 MUST NOT 抛异常，当前值写为 0。
+
+Health、Mana 等资源属性写入当前值时 SHALL 以 `0` 为下界、以 `max(0, finalValue)` 为上界；final 为负时 MUST NOT 抛异常，当前值写为 0。负法力回复或负最终法力值 MUST NOT 产生负的 ECS 当前法力。
+
+#### Scenario: 负法力回复
+- **WHEN** 存活单位的 ManaRegen 使当前法力低于 0
+- **THEN** Mana.current 为 0
+
+#### Scenario: 负法力最终值
+- **WHEN** Mana.finalValue 小于 0 并执行恢复系统
+- **THEN** Mana.current 为 0
 
 #### Scenario: 生命上限被压到负数
 - **WHEN** 修改器使 Health 的 final 小于 0，随后结算伤害或治疗
 - **THEN** 请求被消费且不抛异常，Health 当前值为 0
+
+### Requirement: 新移动任务清除旧任务终态
+
+`UnitHelper.MoveToTask` 开始新任务时 SHALL 移除该实体上已有的 `MoveTaskState`；新任务完成前 MUST NOT 向调用方暴露上一个任务的 `completed` 或 `cancelled` 终态。旧任务的 `MoveCommand`/`MoveContinuation` 由既有替换规则处理。
+
+#### Scenario: 已完成任务后再次发起任务
+- **WHEN** 单位上一个 `MoveToTask` 已完成（或已取消），再次调用 `UnitHelper.MoveToTask`
+- **THEN** 新任务完成前单位没有 `MoveTaskState`
+- **AND** 新移动命令与 `ExecuteTask` 后续存在，到达后状态变为 `completed`
+
+### Requirement: 无效玩家名称不产生重复原生同步异常
+
+`PlayerHelper.SetName` SHALL 拒绝 null 名称且 MUST NOT 写入 `PlayerNative.name` 或 `PlayerDirty`。`PlayerNativeSyncSystem` 遇到已存在的 null 名称时 MUST NOT 调用 `JassApi.SetPlayerName`，SHALL 跳过该字段并清除该玩家的 `PlayerDirty`，继续处理其余字段与其他玩家。
+
+#### Scenario: SetName 传入 null
+- **WHEN** 调用 `PlayerHelper.SetName(ref player, null)`
+- **THEN** 抛出 `ArgumentNullException`，`PlayerDirty` 不因本次调用新增
+
+#### Scenario: 已存在 null 名称玩家参与同步
+- **WHEN** 一个 `PlayerNative` 实体名称为 null 且带 `PlayerDirtyFlags.Name` 进入 `PlayerNativeSyncSystem`
+- **THEN** 不同步玩家名称、不抛异常、dirty 标记被清除，其他玩家和字段继续同步
+
+### Requirement: 无效特效模型不阻塞原生特效同步
+
+`EffectHelper.CreatePosition` 与 `EffectHelper.CreateAttached` SHALL 拒绝 null、空或空白模型并在创建实体前抛出 `ArgumentException`。`EffectNativeSystem` 遇到 `EffectBase.model` 为 null/空白时 MUST NOT 调用原生特效函数，SHALL 按零句柄回收该特效实体，并继续处理同轮其余特效。
+
+#### Scenario: 空模型直接进入原生特效系统
+- **WHEN** 一个 `EffectBase { model = null }` 实体存在于场景并进入 `EffectNativeSystem`
+- **THEN** 不调用 `AddSpecialEffect*`、不抛出异常，实体被删除
+- **AND** 同轮其他有效或无效特效仍正常处理
+
+### Requirement: 无效 owner 的计时任务只回收计时组件
+
+当 `TimerTask.owner.IsNull` 时，`TimerTaskSystem` SHALL 移除承载实体上的 `TimerTask` 组件，MUST NOT 删除该实体或其它组件/标签。`TimerTask.owner` SHALL 指向业务宿主；计时组件不拥有实体生命周期。
+
+#### Scenario: owner 未设置
+
+- **WHEN** 宿主实体带有 `TimerTask` 且 `owner` 为空
+- **THEN** 推进后宿主实体仍存在，`TimerTask` 被移除
+
+#### Scenario: owner 已删除
+
+- **WHEN** 宿主实体带有 `TimerTask` 且其 `owner` 指向已删除实体
+- **THEN** 推进后宿主实体仍存在，`TimerTask` 被移除
+
+#### Scenario: 正常计时不受影响
+
+- **WHEN** 宿主实体带有有效 `owner` 的到期 `TimerTask`
+- **THEN** 计时任务仍按原语义触发并按 `mode` 移除或续期

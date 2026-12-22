@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using War3Frame.Generator;
 using War3Frame.TemplateInit;
+using War3FrameBuild.Execution;
 
 namespace War3Frame.Regression;
 
@@ -18,7 +19,10 @@ internal static class GeneratorRegression
         tests.Add(new("generator", "source-diagnostics", Diagnostics));
         tests.Add(new("generator", "real-project-templates", RealTemplates));
         tests.Add(new("generator", "framework-global-system-order", FrameworkSystems));
+        tests.Add(new("generator", "immediate-system-rejects-timed-interface", ImmediateTimerContract));
         tests.Add(new("generator", "aot-schema-registration", AotSchema));
+        tests.Add(new("generator", "schema-rejects-generic-and-file-local-containers", InvalidSchemaContainers));
+        tests.Add(new("generator", "analyzer-does-not-inherit-payload-platform", AnalyzerPlatform));
     }
 
     private static (Compilation Compilation, GeneratorDriverRunResult Result) Generate(params string[] sources)
@@ -272,6 +276,52 @@ internal static class GeneratorRegression
         Check.That(schema.Split("CreateSchema").Length - 1 == 1, "framework creates schema exactly once");
     }
 
+    /// <summary>Immediate 系统不得实现 ITimedSystem；Interval 系统仍按自身 Interval 生成注册。</summary>
+    private static void ImmediateTimerContract()
+    {
+        var sources = new[]
+        {
+            "global using System;",
+            CompilationTest.Read("War3Frame/Src/Systems/SystemRegisterAttribute.cs"),
+            """
+            using Friflo.Engine.ECS.Systems;
+            using War3Frame;
+            using War3Frame.Systems;
+            namespace War3Frame {
+                public static partial class Game {
+                    private static readonly RecordingRoot Root = new();
+                    static partial void RegisterGeneratedSystems();
+                    public static string[] Register() { RegisterGeneratedSystems(); return Root.Calls.ToArray(); }
+                }
+                public class RecordingRoot {
+                    public readonly System.Collections.Generic.List<string> Calls = new();
+                    public void Add(BaseSystem system) => Calls.Add(system.GetType().FullName);
+                    public void Add(BaseSystem system, float delay) => Calls.Add(system.GetType().FullName);
+                }
+            }
+            [SystemRegister(SystemKind.Immediate, 3)]
+            public class BadTimed : QuerySystem<War3Frame.Duration>, ITimedSystem {
+                public float Interval => 0.02f;
+                protected override void OnUpdate() {}
+            }
+            [SystemRegister(SystemKind.Interval, 3)]
+            public class GoodTimed : QuerySystem<War3Frame.Duration>, ITimedSystem {
+                public float Interval => 0.02f;
+                protected override void OnUpdate() {}
+            }
+            """
+        };
+        var (_, result) = Generate(sources);
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("ITimedSystem")),
+            "an Immediate system implementing ITimedSystem is diagnosed at its declaration");
+        var generated = result.GeneratedTrees.Select(t => t.ToString())
+            .Single(t => t.Contains("RegisterGeneratedSystems"));
+        Check.That(!generated.Contains("BadTimed"), "the rejected Immediate system is not registered");
+        Check.That(generated.Contains("Root.Add(new global::GoodTimed());"),
+            "an Interval system implementing ITimedSystem still registers with its own interval");
+    }
+
     /// <summary>AOT schema 清单：组件/标签/链接组件分类正确，消费者不得创建 schema。</summary>
     private static void AotSchema()
     {
@@ -290,6 +340,41 @@ internal static class GeneratorRegression
         Check.That(text.Contains("RegisterTag<global::Demo.Stunned>()"), "tag registered");
         Check.That(text.Contains("RegisterIndexedComponentEntity<global::Demo.Owner>()"), "link component registered with entity index");
         Check.That(!text.Contains("CreateSchema"), "consumer must not create schema");
+    }
+
+    /// <summary>嵌套组件以自身声明诊断，合法嵌套组件仍可编译。</summary>
+    private static void InvalidSchemaContainers()
+    {
+        var (output, result) = Generate("""
+            using Friflo.Engine.ECS;
+            public class GenericOuter<T> { public class Middle { public struct GenericHealth : IComponent {} } }
+            file class LocalOuter { public struct LocalHealth : IComponent {} }
+            public class PlainOuter { public struct PlainHealth : IComponent {} }
+            """);
+        var locations = result.Diagnostics.Where(d => d.Id == "WFGEN005" && d.Location.IsInSource)
+            .Select(d => d.Location.SourceTree!.GetText().ToString(d.Location.SourceSpan)).ToArray();
+        Check.That(locations.OrderBy(s => s, StringComparer.Ordinal).SequenceEqual(new[] { "GenericHealth", "LocalHealth" }),
+            "both invalid containers are diagnosed at the nested component declaration");
+        var registrar = result.GeneratedTrees.Single(t => t.FilePath.EndsWith("ProjectSchemaRegistration.g.cs", StringComparison.Ordinal)).ToString();
+        Check.That(registrar.Contains("RegisterComponent<global::PlainOuter.PlainHealth>()")
+            && !registrar.Contains("GenericHealth") && !registrar.Contains("LocalHealth"),
+            "only valid nested components enter the schema registrar");
+        CompilationTest.Emit(output);
+    }
+
+    /// <summary>用实际 MSBuild 确认分析器架构不会跟随 x86 载荷。</summary>
+    private static async Task AnalyzerPlatform()
+    {
+        var project = Path.Combine(CompilationTest.Repository, "War3Frame.Generator", "War3Frame.Generator.csproj");
+        var result = await new ProcessRunner().RunAsync(new ProcessRequest(BuildRegression.Dotnet,
+            ["msbuild", project, "-p:Platform=x86", "-p:PlatformTarget=x86", "-p:PublishAot=true",
+                "-getProperty:PlatformTarget,PublishAot"], Timeout: TimeSpan.FromSeconds(30)));
+        Check.That(result.Success, "analyzer platform evaluation: " + result.Output + result.Error);
+        using var document = System.Text.Json.JsonDocument.Parse(result.Output);
+        var properties = document.RootElement.GetProperty("Properties");
+        Check.That(properties.GetProperty("PlatformTarget").GetString() == "AnyCPU"
+            && properties.GetProperty("PublishAot").GetString() == "false",
+            "analyzer stays AnyCPU and does not use NativeAOT when compiling an x86 payload");
     }
 
     private static void Diagnostics()    {

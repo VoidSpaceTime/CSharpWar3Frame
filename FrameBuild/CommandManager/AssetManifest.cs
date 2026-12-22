@@ -83,7 +83,8 @@ public partial class CommandManager
                     var kind = method switch { "AddImage" => "image", "AddModel" => "model", "AddSounds" => "bgm", "AddVCM" => "vcm", _ => "v3d" };
                     var asset = manager.AnalysisFile(kind, Constant("path"), manager.IsSkip);
                     if (!asset.status) throw new FileNotFoundException("资源不存在", Constant("path"));
-                    if (Needs("pickPath")) derived["pickPath"] = StringLiteral(method == "AddModel" ? Path.ChangeExtension(asset.pickPath, ".mdl") : asset.pickPath);
+                    // 自定义模型保留实际命中的扩展名；原生模型维持 War3 约定的 .mdl 引用。
+                    if (Needs("pickPath")) derived["pickPath"] = StringLiteral(method == "AddModel" && asset.isWar3 ? Path.ChangeExtension(asset.pickPath, ".mdl") : asset.pickPath);
                     if (kind is "bgm" or "vcm" or "v3d" && !explicitArgs.ContainsKey("duration"))
                         derived["duration"] = SyntaxFactory.LiteralExpression(SyntaxKind.NumericLiteralExpression,
                             SyntaxFactory.Literal(asset.isWar3 ? manager.GetWar3AuidoDuration(asset.pickPath) : manager.GetAudioFileDuration(asset.sourcePath)));

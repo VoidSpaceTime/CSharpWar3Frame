@@ -105,6 +105,7 @@ public static class TriggerActions
 public class TriggerSpecBuilder
 {
     private int _eventTypeId;
+    private bool _eventSelected;
     private ConditionCombine _combine = ConditionCombine.All;
     private readonly List<TriggerCondition> _conditions = new();
     private TriggerPolicy _policy = new() { kind = TriggerPolicyKind.Count, maxCount = int.MaxValue };
@@ -115,6 +116,7 @@ public class TriggerSpecBuilder
     {
         var typeId = EventTypeRegistry.Get<T>();
         _eventTypeId = typeId != 0 ? typeId : EventTypeRegistry.Register<T>();
+        _eventSelected = true;
         return this;
     }
 
@@ -122,6 +124,7 @@ public class TriggerSpecBuilder
     public TriggerSpecBuilder OnAnyEvent()
     {
         _eventTypeId = 0;
+        _eventSelected = true;
         return this;
     }
 
@@ -170,6 +173,9 @@ public class TriggerSpecBuilder
     /// <summary>构建 TriggerSpec 数据。</summary>
     public TriggerSpec Build()
     {
+        if (!_eventSelected)
+            throw new InvalidOperationException("触发器必须调用 OnEvent<T>() 或 OnAnyEvent() 显式声明事件范围");
+
         return new TriggerSpec
         {
             eventTypeId = _eventTypeId,

@@ -131,7 +131,8 @@ public static class AuraBinder
 
     private static List<Entity> CollectCandidates(Entity emitter, in Position center, float radius, in AuraFilter filter)
     {
-        var owner = emitter.TryGetComponent<AuraAnchor>(out var anchor) && anchor.followOwner ? anchor.owner : default;
+        // 关系 owner 与几何中心解耦：地面区域不跟随 owner，但仍用施法者判定阵营关系。
+        var owner = emitter.TryGetComponent<AuraAnchor>(out var anchor) ? anchor.owner : default;
 
         if (!filter.useRelationFlags)
             return GroupHelper.FindInCircle(owner, center.x, center.y, radius, filter.filter, filter.customFilterId);
@@ -186,20 +187,26 @@ public static class AuraBinder
     {
         var value = ResolveFloat(payload.value, payload.fallbackValue, emitter, unit, payload);
         var duration = ResolveFloat(payload.duration, payload.fallbackDuration, emitter, unit, payload);
+        // 非正时长在覆盖期按永久处理；离开时重新解析时长以决定是否回收。
+        var runtimeDuration = duration <= 0f ? -1f : duration;
         var source = payload.caster.IsNull ? emitter : payload.caster;
 
-        BuffHelper.ApplyBuff(store, unit, source, new BuffSpec(
+        var buff = BuffHelper.ApplyBuff(store, unit, source, new BuffSpec(
             buffId: payload.buffId,
             icon: null,
             attrTypeId: payload.attrTypeId,
             modifyType: payload.modifyType,
             value: value,
-            duration: duration,
+            duration: runtimeDuration,
             maxStacks: 1,
             onDuplicate: BuffRefreshBehavior.RefreshDuration,
             tickInterval: 0f,
             tickActionId: null,
             tags: BuffTag.None));
+
+        // 通用永久 Buff 不刷新时长；Aura 公式从正值切为非正值时仍须更新既有实例。
+        if (runtimeDuration < 0f && !buff.IsNull && buff.TryGetComponent<Duration>(out var applied) && applied.remaining >= 0f)
+            BuffHelper.RefreshBuffLifetime(buff, runtimeDuration);
     }
 
     private static float ResolveFloat(EffectValueSpec spec, float fallback, Entity emitter, Entity unit, in AuraPayload payload)
@@ -213,16 +220,21 @@ public static class AuraBinder
 
     private static void RemoveIfUncovered(EntityStore store, Entity emitter, Entity unit, in AuraPayload payload)
     {
-        // 有时长的 Buff 停止刷新即可，剩余时间由 DurationSystem 自然消耗。
-        if (ResolveFloat(payload.duration, payload.fallbackDuration, emitter, unit, payload) > 0f)
-            return;
-
-        if (HasOtherCoverage(store, emitter, unit, payload.buffId))
-            return;
-
-        var buff = BuffHelper.FindBuffByIdOnUnit(unit, payload.buffId);
+        var buff = BuffHelper.FindBuffOnAttr(unit, payload.buffId, payload.attrTypeId);
         if (buff.IsNull)
             return;
+
+        if (HasOtherCoverage(store, emitter, unit, payload.buffId, payload.attrTypeId))
+            return;
+
+        var duration = ResolveFloat(payload.duration, payload.fallbackDuration, emitter, unit, payload);
+        if (duration > 0f)
+        {
+            // 已限时的实例保留剩余时间；若公式在离开时才转正，为原永久实例启动倒计时。
+            if (buff.TryGetComponent<Duration>(out var active) && active.remaining < 0f)
+                BuffHelper.RefreshBuffLifetime(buff, duration);
+            return;
+        }
 
         if (buff.TryGetComponent<ModifyTarget>(out var target) && !target.target.IsNull)
             target.target.AddTag<AttrDirty>();
@@ -230,14 +242,16 @@ public static class AuraBinder
         buff.DeleteEntity();
     }
 
-    private static bool HasOtherCoverage(EntityStore store, Entity emitter, Entity unit, string buffId)
+    /// <summary>判断同一单位、Buff 名和目标属性是否仍被另一个发射器覆盖。</summary>
+    private static bool HasOtherCoverage(EntityStore store, Entity emitter, Entity unit, string buffId, int attrTypeId)
     {
         foreach (var other in store.Query<AuraPayload>().Entities)
         {
             if (other == emitter)
                 continue;
 
-            if (!other.TryGetComponent<AuraPayload>(out var otherPayload) || otherPayload.buffId != buffId)
+            if (!other.TryGetComponent<AuraPayload>(out var otherPayload)
+                || otherPayload.buffId != buffId || otherPayload.attrTypeId != attrTypeId)
                 continue;
 
             foreach (var link in other.GetIncomingLinks<AuraMemberLink>())
@@ -285,10 +299,10 @@ public static class AuraBinder
         return emitter.TryGetComponent<AuraPolicy>(out var policy) && policy.emitMembershipEvents;
     }
 
-    /// <summary>事件来源：跟随 owner 的发射器取 owner，其余（地面区域）为空。</summary>
+    /// <summary>事件来源：取发射器锚点的关系 owner；无锚点时为 default。</summary>
     private static Entity ResolveOwner(Entity emitter)
     {
-        return emitter.TryGetComponent<AuraAnchor>(out var anchor) && anchor.followOwner
+        return emitter.TryGetComponent<AuraAnchor>(out var anchor)
             ? anchor.owner
             : default;
     }

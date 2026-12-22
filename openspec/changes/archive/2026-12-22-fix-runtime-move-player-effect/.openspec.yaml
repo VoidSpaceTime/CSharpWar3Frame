@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-21
+goal: 补齐 MoveToTask 取消/状态清理、无效玩家名与特效模型的入口校验和原生同步降级

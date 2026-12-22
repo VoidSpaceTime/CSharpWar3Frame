@@ -60,12 +60,12 @@ public partial class CommandManager
         finally { if (!ready && File.Exists(staging)) File.Delete(staging); }
     }
 
-    private bool PrepareMap(bool isCache)
+    private bool PrepareMap(bool cacheHit)
     {
         if (string.IsNullOrWhiteSpace(ProjectName) || !File.Exists(Path.Combine(PwdProject, ProjectName + ".csproj")))
             throw new FileNotFoundException("项目文件不存在", PwdProject);
-        SyncW3xFile(isCache);
-        if (!isCache)
+        SyncW3xFile(cacheHit);
+        if (!cacheHit)
         {
             Directory.CreateDirectory(WorkingBuildPath);
             foreach (var folder in new[] { "map", "table", "resource" })
@@ -134,15 +134,23 @@ public partial class CommandManager
             { Log.Error("Publish 产物缺失: {File}", file); return false; }
         if (!isNative)
         {
-            var bridgeBuildDir = Path.Combine(Config.Pwd, "BridgeToJIT", ".build", "Debug");
+            // JIT 只接受完整的 Release 桥四件套：本地优先，缺失时整组回退 Template，绝不混搭或复制 Debug。
+            var bridgeBuildDir = Path.Combine(Config.Pwd, "BridgeToJIT", ".build", "Release");
             var bridgeFiles = new[] { "BridgeToJIT.dll", "BridgeToJIT.runtimeconfig.json", "BridgeToJIT.deps.json", "Ijwhost.dll" };
-            var source = bridgeFiles.All(f => File.Exists(Path.Combine(bridgeBuildDir, f))) ? bridgeBuildDir : Template;
-            if (bridgeFiles.Any(f => !File.Exists(Path.Combine(source, f))))
-            { Log.Error("完整 BridgeToJIT 产物未找到: {Path}", source); return false; }
+            var source = HasCompleteBridge(bridgeBuildDir, bridgeFiles) ? bridgeBuildDir : Template;
+            if (!HasCompleteBridge(source, bridgeFiles))
+            { Log.Error("完整 Release BridgeToJIT 产物未找到: {Release} 或 {Template}", bridgeBuildDir, Template); return false; }
             foreach (var file in bridgeFiles) File.Copy(Path.Combine(source, file), Path.Combine(mapDir, file), true);
         }
         return true;
     }
+
+    /// <summary>桥的文件必须同源且非空，半成品不能覆盖完整模板。</summary>
+    private static bool HasCompleteBridge(string directory, string[] files) => files.All(name =>
+    {
+        var file = new FileInfo(Path.Combine(directory, name));
+        return file.Exists && file.Length > 0;
+    });
 
     /// <summary>转义进入 MSBuild 属性的发布路径，保留字面百分号与属性分隔符。</summary>
     private static string EscapePublishPath(string path) =>
@@ -248,7 +256,8 @@ public partial class CommandManager
             ResourcePath(Temp, Path.GetRelativePath(Temp, BuildDstPath));
             using var workspace = new BuildWorkspace(BuildDstPath, isCache);
             _workingBuildPath = workspace.WorkingDirectory;
-            if (!PrepareMap(isCache)) return false;
+            // 请求缓存但关键地图输入不完整时，按实际 cache miss 走完整输入准备路径。
+            if (!PrepareMap(workspace.CacheHit)) return false;
             if (!await PublishProject(cancellationToken).ConfigureAwait(false)) return false;
             var map = Path.Combine(Config.War3, "Maps", "Test", ProjectName + ".w3x");
             var stagedMap = await CreatePackedMapAsync(WorkingBuildPath, map, "obj", cancellationToken).ConfigureAwait(false);

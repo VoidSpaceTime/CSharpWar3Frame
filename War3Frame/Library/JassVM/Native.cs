@@ -132,6 +132,8 @@ namespace War3Frame
             }
         }
 
+        private static readonly Action NativeCodeCallbackDelegate = NativeCodeCallback;
+
         private static Lazy<uint> NativeCodeId = new(() =>
         {
             var vm = GetMainJassVM();
@@ -141,7 +143,8 @@ namespace War3Frame
                 return 0;
             }
 
-            SetNativeFunction("IsNoDefeatCheat", Marshal.GetFunctionPointerForDelegate<Action>(NativeCodeCallback));
+            // 函数指针必须由进程级静态委托保活；委托被 GC 回收后原生回调会触发 FailFast。
+            SetNativeFunction("IsNoDefeatCheat", Marshal.GetFunctionPointerForDelegate(NativeCodeCallbackDelegate));
             return vm.GetJassHashedId("IsNoDefeatCheat");
         });
         private static List<Action> NativeCodeDelegates = [];

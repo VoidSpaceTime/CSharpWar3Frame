@@ -310,6 +310,8 @@ public static class UnitHelper
         if (unit.IsNull) return;
 
         var commandToken = War3Frame.Src.Systems.Unit.MoveSystem.NextCommandToken();
+        if (unit.HasComponent<MoveTaskState>())
+            unit.RemoveComponent<MoveTaskState>();
 
         // 移动任务写入规则层命令；Native 层负责真正下发 IssuePointOrder。
         unit.AddComponent(new MoveCommand
@@ -332,6 +334,16 @@ public static class UnitHelper
             targetY = targetY,
             commandToken = commandToken
         });
+    }
+
+    /// <summary>取消待决的移动任务后续，写入终态供任务等待方消费。</summary>
+    internal static void CancelPendingMoveTask(Entity unit)
+    {
+        if (unit.IsNull || !unit.TryGetComponent<MoveContinuation>(out var continuation)
+            || continuation.kind != MoveContinuationKind.ExecuteTask)
+            return;
+
+        unit.AddComponent(new MoveTaskState { completed = false, cancelled = true });
     }
 
     /// <summary>

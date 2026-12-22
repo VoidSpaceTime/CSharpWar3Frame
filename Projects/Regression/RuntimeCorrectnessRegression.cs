@@ -108,6 +108,7 @@ internal static class RuntimeCorrectnessRegression
         tests.Add(new(Group, "F2-bootstrap-has-no-debug-output", BootstrapHasNoDebugOutput));
         tests.Add(new(Group, "F3-pump-drops-input-without-root", PumpDropsInputWithoutRoot));
         tests.Add(new(Group, "F4-pickup-same-slot", PickupSameSlot));
+        FixConfirmedScanRuntimeRegression.Register(tests);
     }
 
     // ---------------- A 施法 / 移动 ----------------

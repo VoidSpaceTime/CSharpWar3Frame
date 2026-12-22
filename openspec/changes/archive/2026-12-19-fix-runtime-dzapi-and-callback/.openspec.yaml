@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-19
+goal: 让 vanilla War3 1.27 可直接完成 War3Init，并让 JIT 原生 Action 回调跨 GC 存活

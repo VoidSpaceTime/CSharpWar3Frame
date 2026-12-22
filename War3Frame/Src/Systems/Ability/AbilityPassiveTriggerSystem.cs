@@ -15,6 +15,21 @@ internal static class AbilityPassiveTriggers
         if (owner.IsNull || UnitHelper.IsDead(owner))
             return;
 
+        TriggerBehaviors(owner, targetUnit, trigger, chainDepth);
+    }
+
+    /// <summary>死亡事实专用入口：允许死者触发 OnDeath；其它被动仍受死亡 owner 门禁限制。</summary>
+    public static void TriggerOnDeath(Entity owner, Entity targetUnit, int chainDepth = 0)
+    {
+        if (owner.IsNull)
+            return;
+
+        TriggerBehaviors(owner, targetUnit, AbilityBehaviorTrigger.OnDeath, chainDepth);
+    }
+
+    /// <summary>遍历拥有者技能并把指定被动行为展开为效果实体。</summary>
+    private static void TriggerBehaviors(Entity owner, Entity targetUnit, AbilityBehaviorTrigger trigger, int chainDepth)
+    {
         foreach (var link in owner.GetIncomingLinks<AbilityOwner>())
         {
             var ability = link.Entity;
@@ -84,7 +99,7 @@ public class AbilityPassiveDeathSystem : QuerySystem<UnitDiedEvent>
             if (unit.IsNull || depth > TriggerChainRules.MaxDepth)
                 continue;
 
-            AbilityPassiveTriggers.Trigger(unit, source, AbilityBehaviorTrigger.OnDeath, depth + 1);
+            AbilityPassiveTriggers.TriggerOnDeath(unit, source, depth + 1);
         }
     }
 }

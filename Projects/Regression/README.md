@@ -28,3 +28,5 @@ dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll
 构建测试使用独立的 `War3Frame-regression-<随机值>` 临时目录，并在场景结束后清理。脚手架验证从当前框架和 demo 源码复制，排除 bin/obj 等缓存；test 和 ModelFormat 的集成构建会刷新各自的正常 bin/obj 输出。CLI 配置使用临时夹具，不修改用户的 appsettings.yml。没有启动游戏或编辑器。
 
 此宿主不验证真实 War3 原生实现、客户端视觉、多人锁步、AOT 代码生成与链接（ILC）或 C++/CLI 宿主组合。相应 Native TODO 保留；这些结果不能替代客户端集成验证。
+
+若另行执行真实客户端验证，`test` 地图会在控制台打印 `War3Frame client log:` 和本进程的 `war3frame-client-<PID>.log` 路径；多开时应按各自进程的路径采集，不再读取固定文件名。

@@ -147,8 +147,11 @@ public sealed class SchemaRegistrationGenerator : IIncrementalGenerator
     /// <summary>注册前校验：泛型、file 局部、抽象与可见性都不能带进生成代码。</summary>
     private static string? ValidationError(INamedTypeSymbol symbol, string register, Compilation compilation)
     {
-        if (symbol.Arity != 0) return "generic types cannot be registered";
-        if (symbol.IsFileLocal) return "file-local types cannot be registered";
+        for (var current = symbol; current != null; current = current.ContainingType)
+        {
+            if (current.Arity != 0) return "generic types or types nested in generic containers cannot be registered";
+            if (current.IsFileLocal) return "file-local types or types nested in file-local containers cannot be registered";
+        }
         if (symbol.IsAbstract || symbol.IsStatic) return "abstract or static types cannot be registered";
         if (register == "RegisterScript" ? !symbol.IsReferenceType : !symbol.IsValueType)
             return register == "RegisterScript" ? "scripts must be reference types" : "components and tags must be value types";

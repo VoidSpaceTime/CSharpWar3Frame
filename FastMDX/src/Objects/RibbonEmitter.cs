@@ -14,9 +14,9 @@ public struct RibbonEmitter : IDataRW
     public Transform<float> VisibilityTransform,
         HeightAboveTransform,
         HeightBelowTransform,
-        AlphaTransform,
-        ColorTransform,
-        TextureSlotTransform;
+        AlphaTransform;
+    public Transform<Color> ColorTransform;
+    public Transform<uint> TextureSlotTransform;
 
     void IDataRW.ReadFrom(DataStream ds)
     {
@@ -42,8 +42,8 @@ public struct RibbonEmitter : IDataRW
         [KRHA] = new OptionalBlockParser<Transform<float>, RibbonEmitter>((ref p) => ref p.HeightAboveTransform),
         [KRHB] = new OptionalBlockParser<Transform<float>, RibbonEmitter>((ref p) => ref p.HeightBelowTransform),
         [KRAL] = new OptionalBlockParser<Transform<float>, RibbonEmitter>((ref p) => ref p.AlphaTransform),
-        [KRCO] = new OptionalBlockParser<Transform<float>, RibbonEmitter>((ref p) => ref p.ColorTransform),
-        [KRTX] = new OptionalBlockParser<Transform<float>, RibbonEmitter>((ref p) => ref p.TextureSlotTransform)
+        [KRCO] = new OptionalBlockParser<Transform<Color>, RibbonEmitter>((ref p) => ref p.ColorTransform),
+        [KRTX] = new OptionalBlockParser<Transform<uint>, RibbonEmitter>((ref p) => ref p.TextureSlotTransform)
     };
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]

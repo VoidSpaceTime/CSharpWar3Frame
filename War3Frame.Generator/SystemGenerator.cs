@@ -56,6 +56,8 @@ public sealed class SystemGenerator : IIncrementalGenerator
                         current = current.BaseType;
                     if (current == null) error = "must derive from BaseSystem";
                     if (kind is not (0 or 1)) error = "unsupported SystemKind";
+                    if (kind == 1 && symbol.AllInterfaces.Any(i => i.ToDisplayString() == "War3Frame.ITimedSystem"))
+                        error = "SystemKind.Immediate must not implement ITimedSystem; use SystemKind.Interval for interval scheduling";
 
                     return new SystemEntry(type, kind ?? -1, order, isRuntime, error,
                         symbol.Locations.FirstOrDefault());

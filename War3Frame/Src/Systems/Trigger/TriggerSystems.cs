@@ -17,7 +17,8 @@ namespace War3Frame.Src.Systems;
 /// <remarks>
 /// order 131：严格晚于事件创建（46/125/126/127/129）与 GroundArea/EffectLifecycle（128-130）；
 /// 事件"滞后一拍"语义（129 产出的 Request 下一轮才变事件）符合同步确定性。
-/// 事件实体由 EventCleanupSystem（132）清理，本系统只读。
+/// 只消费 processed == false 的事件并标记本批为已处理；动作期间新建的事件保持未处理，留到下一 tick 交付。
+/// 事件实体由 EventCleanupSystem（132）清理，本系统不删除事件实体。
 /// </remarks>
 [SystemRegister(SystemKind.Interval, 131)]
 public class TriggerSystem : QuerySystem<TriggerEventMarker>
@@ -33,6 +34,7 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
 
     /// <summary>本 tick 的事件实体（收集后统一匹配，避免嵌套查询迭代）。</summary>
     private readonly List<Entity> _events = new();
+    private bool _ranActions;
 
     /// <summary>绑定的 EntityStore（首次从事件实体缓存，本地验证场景可独立驱动）。</summary>
     private EntityStore? _store;
@@ -43,10 +45,17 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
         _universalRules.Clear();
         _expiredRules.Clear();
         _events.Clear();
+        _store = null;
+        _ranActions = false;
 
-        // 1. 事件收集（同时刷新 store，避免跨 tick 沿用已失效的缓存）。
+        // 1. 事件收集：只取未处理事件，同时刷新 store，避免跨 tick 沿用已失效的缓存。
         Query.ForEachEntity((ref TriggerEventMarker marker, Entity eventEntity) =>
         {
+            if (marker.processed)
+                return;
+
+            // 先关闭本批事件的分发窗口；动作执行期间新建的事件不会进入这个快照。
+            marker.processed = true;
             _store = eventEntity.Store;
             _events.Add(eventEntity);
         });
@@ -86,6 +95,16 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
                 EvaluateRules(eventEntity, marker.eventTypeId, typedRules);
         }
 
+        if (_ranActions)
+        {
+            // 快照外的新事件跳过这一次清理；独立运行清理器时仍能回收普通事件。
+            Query.ForEachEntity((ref TriggerEventMarker marker, Entity _) =>
+            {
+                if (!marker.processed)
+                    marker.skipCurrentCleanup = true;
+            });
+        }
+
         // 4. 一次性规则实体统一删除（避免迭代中结构变更）。
         foreach (var ruleEntity in _expiredRules)
         {
@@ -117,6 +136,7 @@ public class TriggerSystem : QuerySystem<TriggerEventMarker>
 
             ConsumePolicy(spec.policy, ref runtime, ruleEntity);
             ruleEntity.AddComponent(runtime);
+            _ranActions |= spec.actions is { Length: > 0 };
             ExecuteActions(spec, eventEntity, ruleEntity);
         }
     }
@@ -238,11 +258,10 @@ public class TriggerCooldownSystem : QuerySystem<TriggerSpec, TriggerRuntime>
 
 /// <summary>
 /// 事件实体清理系统。
-/// 删除带 TriggerEventMarker 的事件实体（消费窗口 = 1 tick：131 已消费，132 清理），
-/// 解决全仓事件实体永不清理的泄漏问题。TriggerSystem 只读事件实体，本系统负责生命周期。
+/// 普通事件在本轮清理；动作在 131 扫描期间产生的新事件跳过一次清理，下一轮交给监听者。
 /// </summary>
 /// <remarks>
-/// order 132：严格晚于 TriggerSystem 与全部事件监听系统；新增事件监听系统必须 order &lt; 132，否则在清理后读不到事件实体。
+/// order 132：严格晚于 TriggerSystem 与全部事件监听系统；新增事件监听系统必须 order &lt; 132，否则在清理后读不到普通事件实体。
 /// </remarks>
 [SystemRegister(SystemKind.Interval, 132)]
 public class EventCleanupSystem : QuerySystem<TriggerEventMarker>
@@ -254,6 +273,12 @@ public class EventCleanupSystem : QuerySystem<TriggerEventMarker>
         _expired.Clear();
         Query.ForEachEntity((ref TriggerEventMarker marker, Entity eventEntity) =>
         {
+            if (marker.skipCurrentCleanup)
+            {
+                marker.skipCurrentCleanup = false;
+                return;
+            }
+
             _expired.Add(eventEntity);
         });
 

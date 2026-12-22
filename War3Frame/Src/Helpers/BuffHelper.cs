@@ -307,7 +307,7 @@ public static class BuffHelper
     /// <summary>
     ///     在单位指定属性上查找同名 Buff 实例（ApplyBuff 查重用）。
     /// </summary>
-    private static Entity FindBuffOnAttr(Entity unit, string buffId, int attrTypeId)
+    internal static Entity FindBuffOnAttr(Entity unit, string buffId, int attrTypeId)
     {
         if (!AttributeHelper.TryGetAttr(unit, attrTypeId, out var attrEntity))
             return default;
@@ -518,14 +518,8 @@ public static class BuffHelper
     {
         var valueChanged = false;
 
-        if (refresh && existing.TryGetComponent<Duration>(out var duration))
-        {
-            duration.remaining = spec.duration;
-            duration.total = spec.duration;
-            existing.AddComponent(duration);
-            existing.RemoveTag<DurationExpired>();
-            existing.RemoveTag<BuffExpired>();
-        }
+        if (refresh)
+            RefreshBuffLifetime(existing, spec.duration);
 
         var hasStacks = existing.TryGetComponent<BuffStacks>(out _);
 
@@ -563,6 +557,19 @@ public static class BuffHelper
         {
             DirtyAttr(existing);
         }
+    }
+
+    /// <summary>刷新 Buff 的剩余时长，保留累计存活时间并清除旧到期标记。</summary>
+    internal static void RefreshBuffLifetime(Entity buff, float durationSeconds)
+    {
+        if (!buff.TryGetComponent<Duration>(out var duration))
+            return;
+
+        duration.remaining = durationSeconds;
+        duration.total = durationSeconds;
+        buff.AddComponent(duration);
+        buff.RemoveTag<DurationExpired>();
+        buff.RemoveTag<BuffExpired>();
     }
 
     /// <summary>

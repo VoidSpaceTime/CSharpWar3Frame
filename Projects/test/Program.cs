@@ -42,8 +42,8 @@ public static partial class Bootstrap
     public static void Main(bool isAot)
     {
         War3.EnableConsole();
-        // 客户端日志同时写控制台与临时文件，便于自动化读取回归结果。
-        var logPath = Path.Combine(Path.GetTempPath(), "war3frame-client.log");
+        // 按进程分离临时日志，避免多个客户端互相占用文件。
+        var logPath = Path.Combine(Path.GetTempPath(), $"war3frame-client-{Environment.ProcessId}.log");
         var logFile = new StreamWriter(logPath, append: false, Encoding.UTF8) { AutoFlush = true };
         Console.SetOut(new TeeWriter(Console.Out, logFile));
         Console.SetError(new TeeWriter(Console.Error, logFile));

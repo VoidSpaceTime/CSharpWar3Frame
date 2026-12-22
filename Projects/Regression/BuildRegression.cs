@@ -40,6 +40,7 @@ internal static class BuildRegression
         tests.Add(new("build", "run-honors-cancellation", RunHonorsCancellation));
         tests.Add(new("build", "native-path-shortens-non-ascii", NativePathShortensNonAscii));
         tests.Add(new("build", "callback-uses-loadable-non-ascii-path", CallbackUsesLoadableNonAsciiPath));
+        BuildResourceRegression.Register(tests);
     }
 
     /// <summary>用生产参数实际发布，验证字面路径、资源清单与缓存重建。</summary>
@@ -684,9 +685,11 @@ internal static class BuildRegression
             Manager = new CommandManager(Config, "sample", BuildModeEnum.Build);
             foreach (var file in new[] { Path.Combine(Config.We, "WE.exe"), Path.Combine(Config.We, "bin", "YDWEConfig.exe"), Path.Combine(Config.War3, "war3.exe"), Path.Combine(Config.W3x2lni, "w2l.exe") }) Write(file, "fixture");
             foreach (var directory in new[] { "map", "table", "resource" }) Directory.CreateDirectory(Path.Combine(Manager.PwdProject, "w3x", directory));
+            Write(Path.Combine(Manager.PwdProject, "w3x", "map", "war3map.j"), "fixture map entry");
             foreach (var directory in new[] { "w3x2lni", "resource", "assets/UI" }) Directory.CreateDirectory(Path.Combine(Manager.Template, "lni", directory));
             Write(Path.Combine(Manager.Template, "callback"), "string ModulePath = \"old\"\nstring ModuleName = \"old\"\nbool IsNative = false\n");
-            Write(Path.Combine(Manager.Template, "lni", "x.w3x"), "lni marker");
+            File.Copy(Path.Combine(CompilationTest.Repository, "FrameBuild", "Template", "lni", "x.w3x"),
+                Path.Combine(Manager.Template, "lni", "x.w3x"));
             foreach (var file in new[] { "BridgeToJIT.dll", "BridgeToJIT.runtimeconfig.json", "BridgeToJIT.deps.json", "Ijwhost.dll" }) Write(Path.Combine(Manager.Template, file), "bridge");
             var project = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
                 new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"), new XElement("AssemblyName", "project")),

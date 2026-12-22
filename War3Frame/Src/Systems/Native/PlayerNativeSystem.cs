@@ -32,7 +32,10 @@ public class PlayerNativeSyncSystem : QuerySystem<PlayerNative, PlayerDirty>
 
             if (dirty.flags.HasFlag(PlayerDirtyFlags.Name))
             {
-                JassApi.SetPlayerName(player.player, player.name);
+                if (player.name is not null)
+                    JassApi.SetPlayerName(player.player, player.name);
+                else
+                    Console.WriteLine($"[War3Frame] 玩家名称为 null，跳过原生同步（index={player.index}）");
             }
 
             if (dirty.flags.HasFlag(PlayerDirtyFlags.Color))

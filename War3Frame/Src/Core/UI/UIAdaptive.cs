@@ -22,10 +22,14 @@ public static class UIAdaptive
         _clientHeight = float.IsFinite(height) && height > 0f ? height : 3f;
     }
 
-    /// <summary>从原生读取客户区尺寸；非原生环境保持当前值。</summary>
+    /// <summary>从原生读取客户区尺寸；非原生环境或 DzAPI 缺失时保持当前值。</summary>
     public static void RefreshFromNative()
     {
         if (!UIRuntime.NativeReady)
+            return;
+
+        if (War3.GetNativeFunction("DzGetClientWidth") == IntPtr.Zero
+            || War3.GetNativeFunction("DzGetClientHeight") == IntPtr.Zero)
             return;
 
         SetClientSize(DzApi.DzGetClientWidth(), DzApi.DzGetClientHeight());

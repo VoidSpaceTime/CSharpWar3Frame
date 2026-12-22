@@ -902,11 +902,12 @@ new GroundAreaData { tags = create.tags, radius = radius, radiusValue = create.r
             area.AddComponent(itemOrigin);
         if (!string.IsNullOrEmpty(create.buff.buffId))
         {
-            // 发射器：地面区域以自身 Position 为锚，按 Aura 领域统一施加/刷新 Buff。
+            // 发射器：地面区域以自身 Position 为几何中心，同时把施法者作为关系 owner。
             var auraBuff = create.buff;
             auraBuff.caster = source.caster;
             auraBuff.ability = source.ability;
 
+            area.AddComponent(new AuraAnchor { owner = source.caster, followOwner = false });
             area.AddComponent(new AuraShape { radius = radius });
             area.AddComponent(new AuraFilter { filter = TargetFilter.EnemyAlive });
             area.AddComponent(auraBuff);

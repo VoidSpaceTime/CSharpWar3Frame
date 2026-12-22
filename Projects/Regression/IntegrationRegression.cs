@@ -14,10 +14,12 @@ internal static class IntegrationRegression
     internal static void Register(List<RegressionCase> tests)
     {
         tests.Add(new("integration", "cli-failure-exit-codes", Cli));
+        tests.Add(new("integration", "cli-cold-cache-run", ColdCacheCli));
         tests.Add(new("integration", "scaffold-jit-publish", Scaffold));
         tests.Add(new("integration", "test-jit-publish", TestPublish));
         tests.Add(new("integration", "test-aot-restore-build", AotRestoreBuild));
         tests.Add(new("integration", "model-format-input-and-exit", ModelFormat));
+        CliBuildRegression.Register(tests);
     }
 
     // 回归宿主自身的构建配置；CLI 产物必须来自同一配置，避免测到另一配置下的旧产物。
@@ -71,6 +73,71 @@ internal static class IntegrationRegression
         }
     }
 
+    /// <summary>真实 CLI 在临时夹具中执行冷缓存 run -c，验证无历史目录时仍准备完整输入并发布地图。</summary>
+    private static async Task ColdCacheCli()
+    {
+        using var fixture = new BuildRegression.Fixture();
+        var destination = Path.Combine(fixture.Root, "cli");
+        var cliOutput = Path.Combine(CompilationTest.Repository, "CSharpWar3Frame/bin", HostConfiguration, "net10.0");
+        Check.That(File.Exists(Path.Combine(cliOutput, "CSharpWar3FrameConsole.dll")), "CLI built with host configuration: " + cliOutput);
+        DirectoryExtensions.CopyDir(cliOutput, destination);
+        var config = fixture.Config;
+        BuildRegression.Fixture.Write(Path.Combine(destination, "appsettings.yml"), JsonSerializer.Serialize(new
+        {
+            war3 = config.War3, we = config.We, pwd = config.Pwd, w3x2lni = config.W3x2lni, assets = config.Assets
+        }));
+        var executable = Path.Combine(destination, "CSharpWar3FrameConsole.dll");
+        var cliConfiguration = ReadConfiguration(executable);
+        Check.That(cliConfiguration == HostConfiguration, $"CLI artifact configuration {cliConfiguration} matches host {HostConfiguration}");
+
+        var exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bin", "obj", ".git", ".temp", ".build" };
+        foreach (var directory in new[] { "War3Frame", "War3Frame.Generator" })
+            DirectoryExtensions.CopyDir(Path.Combine(CompilationTest.Repository, directory), Path.Combine(fixture.Root, directory), exclude);
+        var project = fixture.Manager.PwdProject;
+        BuildRegression.Fixture.Write(Path.Combine(project, "sample.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <RootNamespace>War3Frame</RootNamespace>
+                <AssemblyName>project</AssemblyName>
+                <RuntimeIdentifier>win-x86</RuntimeIdentifier>
+                <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+              </PropertyGroup>
+              <ItemGroup>
+                <ProjectReference Include="..\..\War3Frame\War3Frame.csproj" />
+                <ProjectReference Include="..\..\War3Frame.Generator\War3Frame.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+        var demoW3x = Path.Combine(CompilationTest.Repository, "Projects", "demo", "w3x");
+        foreach (var folder in new[] { "map", "table" })
+            DirectoryExtensions.CopyDir(Path.Combine(demoW3x, folder), Path.Combine(project, "w3x", folder));
+        File.Copy(Path.Combine(demoW3x, "war3mapMap.blp"), Path.Combine(project, "w3x", "war3mapMap.blp"), true);
+
+        // 临时夹具携带真实 Template 输入与独立 w2l，避免 CLI 读写仓库 .temp 或工具日志。
+        var template = fixture.Manager.Template;
+        var sourceTemplate = Path.Combine(CompilationTest.Repository, "FrameBuild", "Template");
+        File.Copy(Path.Combine(sourceTemplate, "callback"), Path.Combine(template, "callback"), true);
+        File.Copy(Path.Combine(sourceTemplate, "lni", "x.w3x"), Path.Combine(template, "lni", "x.w3x"), true);
+        foreach (var relative in new[] { "lni/w3x2lni", "lni/resource", "lni/assets/UI" })
+            DirectoryExtensions.CopyDir(Path.Combine(sourceTemplate, relative.Replace('/', Path.DirectorySeparatorChar)),
+                Path.Combine(template, relative.Replace('/', Path.DirectorySeparatorChar)));
+        DirectoryExtensions.CopyDir(Path.Combine(CompilationTest.Repository, "Vendor", "w3x2lni"), config.W3x2lni);
+
+        Check.That(!Directory.Exists(fixture.Manager.BuildDstPath), "precondition: .temp/Build/sample absent");
+        var result = await Dotnet(executable, "run", "sample", "-b", "-c", "--noTest");
+        Check.That(result.ExitCode == 0 && !result.Canceled,
+            "cold cache CLI run succeeds: " + result.Output + result.Error);
+        var map = Path.Combine(config.War3, "Maps", "Test", "sample.w3x");
+        Check.That(File.Exists(map) && new FileInfo(map).Length > 0, "cold cache CLI publishes final map");
+        Check.That(File.Exists(Path.Combine(fixture.Manager.BuildDstPath, "map", "project.dll")), "cold cache installs module");
+        Check.That(File.Exists(Path.Combine(fixture.Manager.BuildDstPath, "map", "callback")), "cold cache writes callback");
+        Check.That(File.Exists(Path.Combine(fixture.Manager.BuildDstPath, "table", "w3i.ini")), "cold cache copies project inputs into staging");
+        Check.That(File.Exists(Path.Combine(fixture.Manager.TempProjectBuildPath, "table", "w3i.ini")), "cold cache prepares shared staging from project");
+    }
+
     private static async Task Scaffold()
     {
         using var fixture = new BuildRegression.Fixture();
@@ -99,7 +166,7 @@ internal static class IntegrationRegression
 
     /// <summary>
     /// 以 Release 地图构建（Run.cs）的 AOT 参数还原并编译 test。命令行 PublishAot 是全局属性，会传到生成器项目；
-    /// 只做 build，因为完整 publish 的 ILC 代码生成另有阻塞（JassVM Fastcall）。
+    /// 宿主仅验证还原和编译；完整 publish 含 NativeAOT 链接，放到有 C++ 工具链的独立验收。
     /// </summary>
     private static async Task AotRestoreBuild()
     {

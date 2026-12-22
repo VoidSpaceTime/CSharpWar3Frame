@@ -59,6 +59,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetName(ref PlayerNative player, string name)
     {
+        ArgumentNullException.ThrowIfNull(name);
         // ECS 组件是真相：更新实体上的 PlayerNative，再同步数组镜像。
         player.name = name;
         player.getentity.AddComponent(player);

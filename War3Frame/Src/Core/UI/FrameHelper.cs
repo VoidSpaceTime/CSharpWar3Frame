@@ -235,9 +235,6 @@ public static class FrameHelper
     /// <summary>设置缩放</summary>
     public static void SetScale(int frame, float scale) => DzApi.DzFrameSetScale(frame, scale);
 
-    /// <summary>设置层级优先级</summary>
-    public static void SetPriority(int frame, int priority) => DzApi.DzFrameSetPriority(frame, priority);
-
     /// <summary>设置父节点</summary>
     public static void SetParent(int frame, int parent) => DzApi.DzFrameSetParent(frame, parent);
 

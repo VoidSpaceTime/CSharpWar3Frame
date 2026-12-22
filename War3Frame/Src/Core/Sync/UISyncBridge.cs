@@ -68,8 +68,10 @@ public static class UISyncBridge
         if (!UIRuntime.NativeReady || !SyncHelper.IsInitialized || !_registeredPrefixes.Add(prefix))
             return;
 
-        SyncHelper.Register(prefix, (player, data) =>
+        var registered = SyncHelper.TryRegisterNative(prefix, (player, data) =>
             _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player }));
+        if (!registered)
+            _registeredPrefixes.Remove(prefix);
     }
 
     /// <summary>发送一次同步数据。非原生环境直接入队，便于逻辑验证。</summary>

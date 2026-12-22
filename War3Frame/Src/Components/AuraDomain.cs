@@ -4,15 +4,15 @@ using War3Frame.Components;
 namespace War3Frame;
 
 /// <summary>
-/// 光环/领域发射器的锚点：决定"以谁为中心"。
-/// 地面区域使用自身 <see cref="Position"/>；单位光环跟随 <see cref="owner"/>。
+/// 光环/领域发射器的锚点：区分几何中心与阵营关系 owner。
+/// 地面区域保持自身 <see cref="Position"/> 为几何中心，单位光环跟随 <see cref="owner"/>。
 /// </summary>
 public struct AuraAnchor : IComponent
 {
-    /// <summary>跟随的持有者；<see cref="followOwner"/> 为 false 时忽略。</summary>
+    /// <summary>关系 owner（阵营筛选与成员事件 source）；几何中心仅由 <see cref="followOwner"/> 决定。</summary>
     public Entity owner;
 
-    /// <summary>为 true 时中心取 owner 的 Position，否则取发射器自身的 Position。</summary>
+    /// <summary>为 true 时中心取 owner 的 Position；为 false 时中心取发射器自身的 Position。</summary>
     public bool followOwner;
 }
 

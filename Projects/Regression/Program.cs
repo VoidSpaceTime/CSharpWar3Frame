@@ -65,6 +65,8 @@ internal static class Program
         JassVmNativeArgsRegression.Register(tests);
         NativeBridgeCompletionRegression.Register(tests);
         RuntimeCorrectnessRegression.Register(tests);
+        BacklogRuntimeRegression.Register(tests);
+        TextMdlRegression.Register(tests);
         HandleRefFastcallRegression.Register(tests);
         StartupRegression.Register(tests);
     }

@@ -58,6 +58,7 @@ public enum TimerTaskKind
 /// 通用计时任务组件。
 /// 每个实体只有这一个计时槽：同一实体需要并行计时时，应把其中一个计时放到独立计时实体上，
 /// 并以 <see cref="owner"/> 指回目标实体（现有单位流程为单计时，不冲突）。
+/// owner 必须指向业务宿主；owner 失效时只回收 TimerTask 组件，不删除承载实体。
 /// </summary>
 public struct TimerTask : IComponent
 {

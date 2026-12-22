@@ -28,6 +28,7 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
     {
         // 阶段 1：先收集缺失原生句柄的视觉实体（不做结构变更）。
         _toCreate.Clear();
+        _toDelete.Clear();
         Query.ForEachEntity(_collectEffect ??= (ref EffectBase _, Entity entity) =>
         {
             if (!entity.HasComponent<EffectNative>())
@@ -154,6 +155,9 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
     }
     private static JEffect CreateNativeEffect(Entity entity, EffectBase effect)
     {
+        if (string.IsNullOrWhiteSpace(effect.model))
+            return new JEffect();
+
         JEffect handle;
         // 附着目标可能已在首次同步前被删除：不访问已删实体，按点特效创建。
         if (effect.effectType == EffectType.Attach &&

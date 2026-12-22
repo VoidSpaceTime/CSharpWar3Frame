@@ -81,6 +81,14 @@ public struct TriggerEventMarker : IComponent
     /// 超过 <see cref="TriggerChainRules.MaxDepth"/> 的事件不再参与规则匹配，防止连锁无限扩散。
     /// </summary>
     public int chainDepth;
+
+    /// <summary>
+    /// 本 tick 是否已被 TriggerSystem 消费；动作扫描期间新建的事件保持 false，留到下一 tick 交付并由清理系统回收。
+    /// </summary>
+    internal bool processed;
+
+    /// <summary>触发扫描后产生的事件须跳过本轮清理；清理器会消耗此标志。</summary>
+    internal bool skipCurrentCleanup;
 }
 
 /// <summary>

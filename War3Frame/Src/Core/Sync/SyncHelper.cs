@@ -18,6 +18,8 @@ public static class SyncHelper
 
     /// <summary>单 prefix 待发队列；只在主线程访问。</summary>
     private static readonly Dictionary<string, List<string>> _pending = new(StringComparer.Ordinal);
+    private static bool _syncRegisterUnavailableWarned;
+    private static bool _syncSendUnavailableWarned;
 
     /// <summary>单 prefix 上次发送时间，用于 0.07s 发送限流。</summary>
     private static readonly Dictionary<string, float> _lastFlush = new(StringComparer.Ordinal);
@@ -81,8 +83,36 @@ public static class SyncHelper
             return;
         }
 
-        // 注册 War3 同步事件监听
+        // 注册 War3 同步事件监听；DzAPI 缺失时保留本地处理器并降级。
+        if (!HasNativeSyncRegistration)
+        {
+            WarnOnce(ref _syncRegisterUnavailableWarned, "DzAPI 同步注册接口不可用，跳过原生同步注册（本地处理器保留）");
+            return;
+        }
+
         DzApi.DzTriggerRegisterSyncData(_syncTrigger, prefix, false);
+    }
+
+    /// <summary>原生 DzAPI 是否已提供同步注册入口。</summary>
+    internal static bool HasNativeSyncRegistration =>
+        _syncTrigger is not null && UIRuntime.NativeReady
+        && War3.GetNativeFunction("DzTriggerRegisterSyncData") != IntPtr.Zero;
+
+    /// <summary>供 UI 同步桥判断本次注册是否真正接入了原生同步。</summary>
+    internal static bool TryRegisterNative(string prefix, Action<JPlayer, string> handler)
+    {
+        Register(prefix, handler);
+        return HasNativeSyncRegistration;
+    }
+
+    /// <summary>同一类可选能力缺失只告警一次，避免启动或每帧刷屏。</summary>
+    private static void WarnOnce(ref bool warned, string message)
+    {
+        if (warned)
+            return;
+
+        warned = true;
+        Console.WriteLine($"[War3Frame] {message}");
     }
 
     /// <summary>移除同步前缀处理器；返回是否实际移除。原生事件注册保留。</summary>
@@ -216,6 +246,12 @@ public static class SyncHelper
         if (!UIRuntime.NativeReady)
             return;
 
+        if (War3.GetNativeFunction("DzSyncData") == IntPtr.Zero)
+        {
+            WarnOnce(ref _syncSendUnavailableWarned, "DzAPI 同步发送接口不可用，已丢弃待发同步载荷");
+            return;
+        }
+
         DzApi.DzSyncData(prefix, payload);
     }
 
@@ -224,6 +260,8 @@ public static class SyncHelper
     {
         _pending.Clear();
         _lastFlush.Clear();
+        _syncRegisterUnavailableWarned = false;
+        _syncSendUnavailableWarned = false;
         TransportOverride = null;
     }
 

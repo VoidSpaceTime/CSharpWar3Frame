@@ -25,8 +25,9 @@ foreach (var file in files)
         // 保留源相对目录，避免不同子目录的同名模型互相覆盖。
         var relative = Path.GetRelativePath(sourceFolder, file);
         var output = Path.Combine(targetFolder, Path.GetDirectoryName(relative)!, Path.GetFileNameWithoutExtension(file));
+        var textMdl = MdlTextReader.IsTextMdl(file);
+        var model = textMdl ? MdlTextReader.Read(file) : new MDX(file);
         Directory.CreateDirectory(output);
-        var model = new MDX(file);
         for (var i = 0; i < (model.Textures?.Length ?? 0); i++)
         {
             var texture = model.Textures[i];
@@ -45,7 +46,19 @@ foreach (var file in files)
             texture.Name = name;
             model.Textures[i] = texture; // Texture 是值类型，写回数组后模型才引用新路径。
         }
-        model.SaveTo(Path.Combine(output, Path.GetFileName(file)));
+        var outputFile = Path.Combine(output, Path.GetFileName(file));
+        if (textMdl)
+            outputFile = Path.ChangeExtension(outputFile, ".mdx");
+        var temporary = outputFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            model.SaveTo(temporary);
+            File.Move(temporary, outputFile, true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
         count++;
     }
     catch (Exception exception)

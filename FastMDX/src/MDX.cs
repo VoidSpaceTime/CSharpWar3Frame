@@ -15,10 +15,25 @@ public partial class MDX
     {
     }
 
+    /// <summary>读取二进制模型；自定义 .mdl 也必须是二进制 MDX。</summary>
     public MDX(string filePath)
     {
         using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1, false);
+        if (Path.GetExtension(filePath).Equals(".mdl", StringComparison.OrdinalIgnoreCase) && !HasMdxSignature(stream))
+            throw new NotSupportedException($"不支持文本 MDL 或非 MDLX 格式的 .mdl，请使用二进制 MDX: {filePath}");
         LoadFrom(stream, stream.Length);
+    }
+
+    /// <summary>只检查文件签名，不依赖文本模型的字符编码，并恢复读取位置。</summary>
+    private static bool HasMdxSignature(Stream stream)
+    {
+        Span<byte> signature = stackalloc byte[4];
+        if (stream.Length < signature.Length)
+            return false;
+
+        stream.ReadExactly(signature);
+        stream.Position = 0;
+        return signature.SequenceEqual("MDLX"u8);
     }
 
     public MDX(Stream stream)
