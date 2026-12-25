@@ -16,6 +16,7 @@ public static class AuraBinder
     /// <summary>刷新一次发射器：新增/刷新范围内成员，清理离开的成员。</summary>
     public static void Update(Entity emitter)
     {
+        GameContext.RequireSync();
         if (emitter.IsNull
             || !emitter.TryGetComponent<AuraShape>(out var shape)
             || !emitter.TryGetComponent<AuraFilter>(out var filter)
@@ -82,6 +83,7 @@ public static class AuraBinder
     /// <summary>发射器移除前调用：断开全部成员，并按 duration 语义回收或保留 Buff。</summary>
     public static void Release(Entity emitter)
     {
+        GameContext.RequireSync();
         if (emitter.IsNull || !emitter.TryGetComponent<AuraPayload>(out var payload))
             return;
 

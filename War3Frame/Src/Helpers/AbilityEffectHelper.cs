@@ -19,6 +19,7 @@ public static class AbilityEffectHelper
     public static Entity CreateEffectEntity(Entity caster, Entity ability,
         Entity targetUnit, float targetX, float targetY, ItemCastOrigin itemOrigin = default)
     {
+        GameContext.RequireSync();
         if (caster.IsNull || ability.IsNull || !ReferenceEquals(caster.Store, ability.Store))
             throw new InvalidOperationException("Effect caster 与 ability 必须位于同一个 EntityStore");
 
@@ -103,6 +104,7 @@ public static class AbilityEffectHelper
     /// </summary>
     public static Entity CreateChildEffect(Entity parentEffect, Entity target)
     {
+        GameContext.RequireSync();
         var source = parentEffect.GetComponent<EffectSource>();
 
         // 子效果目标点取命中目标位置；目标无位置时回退父效果目标点，避免落到地图原点。
@@ -163,6 +165,7 @@ public static class AbilityEffectHelper
         Entity targetUnit = default, float targetX = 0f, float targetY = 0f,
         ItemCastOrigin itemOrigin = default, int chainDepth = 0)
     {
+        GameContext.RequireSync();
         if (!TryGetBehaviorEffect(ability, trigger, out var effect))
             return false;
 
@@ -180,6 +183,7 @@ public static class AbilityEffectHelper
     /// </summary>
     public static Entity CreateArriveEffect(Entity projectileEffect, EffectSpec arriveEffect, Position position)
     {
+        GameContext.RequireSync();
         var source = projectileEffect.GetComponent<EffectSource>();
         var target = projectileEffect.GetComponent<EffectTargetInfo>();
 

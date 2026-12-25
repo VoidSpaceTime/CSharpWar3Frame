@@ -20,6 +20,7 @@ public static class EffectHelper
     /// <returns>特效 Entity，如果 duration=0 则返回 null</returns>
     public static Entity? CreatePosition(string model, float x, float y, float z = 0, float duration = 0)
     {
+        GameContext.RequireSync();
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         if (duration == 0)
         {
@@ -58,6 +59,7 @@ public static class EffectHelper
     public static Entity? CreateAttached(Entity unit, string model,
         EffectAttachType attachPoint = EffectAttachType.Origin, float duration = -1)
     {
+        GameContext.RequireSync();
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
         if (duration == 0)
         {
@@ -99,6 +101,7 @@ public static class EffectHelper
     /// <param name="hideFirst">销毁前是否先隐藏（避免闪烁）</param>
     public static void Destroy(Entity entity, bool hideFirst = false)
     {
+        GameContext.RequireSync();
         entity.AddComponent(new EffectDestroyRequest { hideFirst = hideFirst });
     }
 
@@ -289,6 +292,7 @@ public static class EffectHelper
     /// </summary>
     private static void MarkDirty(Entity entity, EffectDirtyFlags flag)
     {
+        GameContext.RequireSync();
         if (entity.TryGetComponent<EffectDirty>(out var dirty))
         {
             dirty.flags |= flag;

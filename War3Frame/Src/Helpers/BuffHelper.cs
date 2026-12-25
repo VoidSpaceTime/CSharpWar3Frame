@@ -211,6 +211,7 @@ public static class BuffHelper
     /// </summary>
     public static void RemoveTimedBuffs(Entity unit)
     {
+        GameContext.RequireSync();
         if (unit.IsNull) return;
 
         var toDelete = new HashSet<Entity>();
@@ -239,6 +240,7 @@ public static class BuffHelper
     /// </summary>
     public static void RemoveBuff(Entity unit, string buffId)
     {
+        GameContext.RequireSync();
         // 同名 buff 可作用于多个属性，按 buffId 移除时删除全部实例；先收集再删除。
         var toDelete = new List<Entity>();
         foreach (var (_, attrEntity) in AttributeHelper.GetAllAttrs(unit))
@@ -267,6 +269,7 @@ public static class BuffHelper
     /// </summary>
     public static void RemoveAllBuffs(Entity unit)
     {
+        GameContext.RequireSync();
         // 获取单位的所有属性
         var attrs = AttributeHelper.GetAllAttrs(unit);
         var affectedAttrs = new HashSet<Entity>();
@@ -392,6 +395,7 @@ public static class BuffHelper
     /// </summary>
     public static Entity ApplyBuff(EntityStore store, Entity unit, Entity source, BuffSpec spec)
     {
+        GameContext.RequireSync();
         // 实例身份 = (buffId, 目标属性)：同名 buff 作用于不同属性时各自独立。
         var existing = FindBuffOnAttr(unit, spec.buffId, spec.attrTypeId);
 
@@ -764,6 +768,7 @@ public static class BuffHelper
     /// </summary>
     public static void PurgeDebuffs(EntityStore store, Entity unit)
     {
+        GameContext.RequireSync();
         var toDelete = new List<Entity>();
 
         // 收集要删的 buff（含 DoT：其 ModifyTarget 载体也在此遍历中）

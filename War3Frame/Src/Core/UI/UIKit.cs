@@ -152,6 +152,7 @@ public sealed class UIKit
         Tooltip.Visible = false;
 
         _context.Root = _rootHost;
+        UIContext.RegisterActive(_context);
         _context.EnqueueLayoutTree(_rootHost);
         if (ReferenceEquals(_context, UIContext.Default))
             UIInput.Root = _rootHost;
@@ -200,7 +201,10 @@ public sealed class UIKit
         if (ReferenceEquals(UIInput.Root, _rootHost))
             UIInput.Root = null;
         if (ReferenceEquals(_context.Root, _rootHost))
+        {
             _context.Root = null;
+            UIContext.UnregisterActive(_context);
+        }
 
         foreach (var host in _layerHosts.Values)
             host.Destroy();

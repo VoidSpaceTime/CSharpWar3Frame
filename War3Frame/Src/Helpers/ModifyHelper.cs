@@ -50,6 +50,7 @@ public class ModifyHelper
         ModifyType type,
         float value)
     {
+        GameContext.RequireSync();
         var attr = AttributeHelper.GetOrCreateAttr(unit, attrTypeId);
         if (attr.IsNull) return null;
 
@@ -60,6 +61,7 @@ public class ModifyHelper
     // 以 source 为维度批量移除 modifier，适合 Buff/Item/Ability 卸载时回收贡献。
     public static void RemoveModifiersFromSource(Entity source)
     {
+        GameContext.RequireSync();
         var links = source.GetIncomingLinks<ModifySource>();
         var affectedAttrs = new HashSet<Entity>();
         var toDelete = new List<Entity>();

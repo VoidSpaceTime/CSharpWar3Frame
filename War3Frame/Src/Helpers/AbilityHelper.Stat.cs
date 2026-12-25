@@ -73,6 +73,7 @@ public static partial class AbilityHelper
     /// <summary>为技能创建一个属性实体</summary>
     public static Entity CreateStat(Entity ability, int typeId, float baseValue, float? currentValue = null)
     {
+        GameContext.RequireSync();
         var current = currentValue ?? baseValue;
         var stat = ability.Store.CreateEntity(
             new AbilityStatTypeId { typeId = typeId },
@@ -91,6 +92,7 @@ public static partial class AbilityHelper
     /// <summary>确保技能存在指定属性</summary>
     public static Entity EnsureStat(Entity ability, int typeId, float baseValue, float? currentValue = null)
     {
+        GameContext.RequireSync();
         return TryGetStat(ability, typeId, out var stat)
             ? stat
             : CreateStat(ability, typeId, baseValue, currentValue);
@@ -162,6 +164,7 @@ public static partial class AbilityHelper
     /// <summary>整体设置技能属性值</summary>
     public static void SetValue(Entity ability, int typeId, float baseValue, float currentValue, float finalValue)
     {
+        GameContext.RequireSync();
         var stat = EnsureStat(ability, typeId, baseValue, currentValue);
         stat.AddComponent(new AbilityStatValue
         {
@@ -174,6 +177,7 @@ public static partial class AbilityHelper
     /// <summary>设置技能属性基础值</summary>
     public static void SetBaseValue(Entity ability, int typeId, float value)
     {
+        GameContext.RequireSync();
         var stat = EnsureStat(ability, typeId, value, value);
         var statValue = stat.GetComponent<AbilityStatValue>();
         statValue.baseValue = value;
@@ -184,6 +188,7 @@ public static partial class AbilityHelper
     /// <summary>设置技能属性当前值</summary>
     public static void SetCurrentValue(Entity ability, int typeId, float value)
     {
+        GameContext.RequireSync();
         var stat = EnsureStat(ability, typeId, value, value);
         var statValue = stat.GetComponent<AbilityStatValue>();
         statValue.currentValue = value;
@@ -193,6 +198,7 @@ public static partial class AbilityHelper
     /// <summary>设置技能属性最终值</summary>
     public static void SetFinalValue(Entity ability, int typeId, float value)
     {
+        GameContext.RequireSync();
         var stat = EnsureStat(ability, typeId, value, value);
         var statValue = stat.GetComponent<AbilityStatValue>();
         statValue.finalValue = value;
@@ -202,6 +208,7 @@ public static partial class AbilityHelper
     /// <summary>给技能属性添加修改器</summary>
     public static Entity AddModifier(Entity ability, int typeId, Entity source, ModifyType modifyType, float value, int priority = 0)
     {
+        GameContext.RequireSync();
         if (!TryGetStat(ability, typeId, out var stat))
             throw new InvalidOperationException($"技能 {ability.Id} 不存在属性 {GetName(typeId) ?? typeId.ToString()}");
 
@@ -217,6 +224,7 @@ public static partial class AbilityHelper
     /// <summary>移除技能的全部属性实体与其修改器</summary>
     public static void RemoveAllStats(Entity ability)
     {
+        GameContext.RequireSync();
         var relations = ability.GetRelations<HasAbilityStat>();
         var toDelete = new List<Entity>();
 

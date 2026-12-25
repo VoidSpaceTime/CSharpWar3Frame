@@ -7,10 +7,26 @@ namespace War3Frame;
 public static partial class Game
 {
     private static EntityStore? _store;
+    private static TimedSystemRoot? _root;
 
     /// <summary>全局 Store。首次访问时创建；AOT 下 ECSInit 会先完成 schema 注册再触发首次访问。</summary>
-    public static EntityStore Store => _store ??= new EntityStore();
-    public static TimedSystemRoot Root { get; private set; } = null!;
+    public static EntityStore Store
+    {
+        get
+        {
+            GameContext.RequireSync();
+            return _store ??= new EntityStore();
+        }
+    }
+    public static TimedSystemRoot Root
+    {
+        get
+        {
+            GameContext.RequireSync();
+            return _root!;
+        }
+        private set => _root = value;
+    }
     public static float DefaultCorpseDuration { get; set; } = 3f;
 
     static partial void RegisterGeneratedSystems();

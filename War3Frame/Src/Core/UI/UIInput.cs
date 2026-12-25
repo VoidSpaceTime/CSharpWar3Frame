@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace War3Frame;
@@ -76,7 +77,7 @@ public static class UIInput
         {
             var resize = JassApi.CreateTrigger();
             HandleHelper.HandleAdd(resize);
-            DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex())));
+            DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime)));
             _triggers.Add(resize);
         }
 
@@ -93,13 +94,14 @@ public static class UIInput
     /// <summary>消费队列并投递事件。time 由帧循环传入。</summary>
     public static void Pump(float time)
     {
-        if (_root == null || _root.IsDestroyed)
+        var root = _root;
+        if (root == null || root.IsDestroyed)
         {
             // 无派发根时丢弃本轮输入，避免积压的旧按下在之后设置的根上被当成点击或双击。
             // 窗口缩放仍需要在有根后重算一次，保留为一条待处理的 resize。
             var dropped = UIInputQueue.Drain();
             if (dropped.Exists(static input => input.Kind == UIRawKind.Resize))
-                UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex()));
+                UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime));
             return;
         }
 
@@ -109,11 +111,14 @@ public static class UIInput
         var local = LocalPlayerIndex();
         foreach (var input in batch)
         {
+            root = _root;
+            if (root == null || root.IsDestroyed)
+                break;
+
             if (input.Kind == UIRawKind.Resize)
             {
-                UIAdaptive.RefreshFromNative();
-                UILayout.MarkResize(_root);
-                _root.FlushLayout();
+                MarkAllRootsResize();
+                root.FlushLayout();
                 continue;
             }
 
@@ -121,9 +126,54 @@ public static class UIInput
                 continue;
 
             if (input.PlayerIndex != local) continue;
-            _root.FlushLayout();
-            Dispatch(input, time);
+            root.FlushLayout();
+            try
+            {
+                var inputTime = input.Time > 0f ? input.Time : time;
+                DispatchTo(root, input, inputTime);
+            }
+            catch (Exception exception)
+            {
+                // 单个 UI 回调异常不应丢弃同批后续输入或中断 Async tick。
+                Console.WriteLine($"[War3Frame] UI 输入回调异常 kind={input.Kind}: {exception.Message}");
+            }
         }
+    }
+
+    /// <summary>主 tick 统一投影所有活动 UIContext 的脏变化，无输入时也执行。</summary>
+    public static void ProjectAll()
+    {
+        if (UIInputQueue.ConsumeResize())
+            MarkAllRootsResize();
+
+        var defaultProjected = false;
+        foreach (var context in UIContext.ActiveContexts)
+        {
+            if (ReferenceEquals(context, UIContext.Default))
+                defaultProjected = true;
+            if (context.Root is { IsDestroyed: false } activeRoot)
+                activeRoot.FlushLayout();
+        }
+
+        if (!defaultProjected && _root is { IsDestroyed: false } fallbackRoot)
+            fallbackRoot.FlushLayout();
+    }
+
+    /// <summary>窗口尺寸变化时刷新客户区尺寸并标记所有活动 UI 根，而非只标记默认根。</summary>
+    private static void MarkAllRootsResize()
+    {
+        UIAdaptive.RefreshFromNative();
+        var defaultMarked = false;
+        foreach (var context in UIContext.ActiveContexts)
+        {
+            if (ReferenceEquals(context, UIContext.Default))
+                defaultMarked = true;
+            if (context.Root is { IsDestroyed: false } activeRoot)
+                UILayout.MarkResize(activeRoot);
+        }
+
+        if (!defaultMarked && _root is { IsDestroyed: false } fallbackRoot)
+            UILayout.MarkResize(fallbackRoot);
     }
 
     /// <summary>读取原生鼠标焦点并同步到默认上下文；非原生环境为空操作。</summary>
@@ -200,11 +250,18 @@ public static class UIInput
 
         if (kind is UIRawKind.LeftUp or UIRawKind.RightUp)
         {
-            var target = context.Capture ?? hit.Winner;
-            target?.RaiseReleased(pointer);
-            if (context.Capture != null)
-                context.Capture.RaiseDragStop(pointer);
-            context.Capture = null;
+            var captured = context.Capture;
+            var target = captured ?? hit.Winner;
+            try
+            {
+                target?.RaiseReleased(pointer);
+                captured?.RaiseDragStop(pointer);
+            }
+            finally
+            {
+                // 松开回调抛异常时也必须释放捕获，避免后续输入一直落到旧控件。
+                context.Capture = null;
+            }
             return;
         }
 
@@ -226,11 +283,7 @@ public static class UIInput
             hit.Winner?.RaiseWheel(pointer, input.Wheel);
     }
 
-    private static void Dispatch(UIRawInput input, float time)
-    {
-        if (_root != null)
-            DispatchTo(_root, input, time);
-    }
+
 
     private static int ButtonOf(UIRawKind kind)
         => kind is UIRawKind.RightDown or UIRawKind.RightUp ? 2 : 1;
@@ -282,7 +335,7 @@ public static class UIInput
     {
         if (!UIRuntime.NativeReady) return;
         var player = JassApi.GetPlayerId(DzApi.DzGetTriggerKeyPlayer());
-        UIInputQueue.Enqueue(new UIRawInput(kind, 0, 0, player, 0, DzApi.DzGetTriggerKey()));
+        UIInputQueue.Enqueue(new UIRawInput(kind, 0, 0, player, 0, DzApi.DzGetTriggerKey(), Game.AsyncTime));
     }
 
     private static void EnqueuePointer(UIRawKind kind, int wheel)
@@ -293,7 +346,7 @@ public static class UIInput
         var height = Math.Max(1, DzApi.DzGetClientHeight());
         var x = DzApi.DzGetMouseXRelative() / width * 0.8f;
         var y = DzApi.DzGetMouseYRelative() / height * 0.6f;
-        UIInputQueue.Enqueue(new UIRawInput(kind, x, y, player, wheel));
+        UIInputQueue.Enqueue(new UIRawInput(kind, x, y, player, wheel, time: Game.AsyncTime));
     }
 
     private static int LocalPlayerIndex()

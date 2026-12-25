@@ -7,6 +7,7 @@ public static partial class AbilityHelper
     // 将可配置效果链挂到技能实体上；执行时由 AbilityEffectSystems 解释 spec。
     public static void SetEffectSpec(Entity ability, EffectSpec spec)
     {
+        GameContext.RequireSync();
         ability.AddComponent(new EffectSpecData { spec = spec });
     }
 

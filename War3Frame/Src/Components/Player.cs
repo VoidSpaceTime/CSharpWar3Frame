@@ -74,4 +74,17 @@ public struct PlayerAllianceState : IComponent
             dirty = new byte[playerCount]
         };
     }
+
+    /// <summary>把原生 GetPlayerAlliance 标志映射为 ECS 联盟位。</summary>
+    internal static byte FromNativeFlags(bool passive, bool helpRequest, bool helpResponse, bool sharedSpells,
+        bool sharedVision, bool sharedControl, bool sharedAdvancedControl)
+    {
+        var bits = 0;
+        if (passive)
+            bits |= helpRequest || helpResponse || sharedSpells ? AllianceBitBasic : AllianceBitNeutral;
+        if (sharedVision) bits |= AllianceBitVision;
+        if (sharedControl) bits |= AllianceBitControl;
+        if (sharedAdvancedControl) bits |= AllianceBitFullControl;
+        return (byte)bits;
+    }
 }

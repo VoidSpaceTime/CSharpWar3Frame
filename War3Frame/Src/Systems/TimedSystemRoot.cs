@@ -119,6 +119,7 @@ public class TimedSystemRoot : SystemRoot
     /// </summary>
     public new void Update(UpdateTick tick)
     {
+        GameContext.RequireSync();
         foreach (var system in _systems)
         {
             if (!_systemGroups.TryGetValue(system, out var group))

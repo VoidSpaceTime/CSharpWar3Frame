@@ -17,6 +17,7 @@ public static class ItemHelper
     public static Entity CreateOnGround(ItemBase data, string model, float x, float y, float z = 0,
         float pickRadius = DefaultGroundPickRadius)
     {
+        GameContext.RequireSync();
         var item = Game.Store.CreateEntity(data);
         item.AddTag<ItemGroundTag>();
         item.AddComponent(new Position { x = x, y = y, z = z });
@@ -36,6 +37,7 @@ public static class ItemHelper
     /// <summary>创建只记录拾取意图的请求实体，实际校验由工作流完成。</summary>
     public static Entity RequestPickup(Entity user, Entity item, int slotIndex)
     {
+        GameContext.RequireSync();
         if (user.IsNull || item.IsNull || !ReferenceEquals(user.Store, item.Store))
             throw new InvalidOperationException("ItemPickup 的 user 与 item 必须位于同一个 EntityStore");
 
@@ -60,6 +62,7 @@ public static class ItemHelper
     /// </summary>
     public static Entity RequestUse(Entity user, Entity item, ItemUseTarget target)
     {
+        GameContext.RequireSync();
         if (user.IsNull || item.IsNull || !ReferenceEquals(user.Store, item.Store))
             throw new InvalidOperationException("ItemUse 的 user 与 item 必须位于同一个 EntityStore");
         if (!target.targetUnit.IsNull && !ReferenceEquals(item.Store, target.targetUnit.Store))
@@ -81,6 +84,7 @@ public static class ItemHelper
     /// <returns>true 表示已提交挂载请求；false 表示槽位不可用。</returns>
     public static bool EquipToUnit(Entity item, Entity unit, int slotIndex)
     {
+        GameContext.RequireSync();
         if (!ItemLifecycleOperations.CanAttach(unit, item, slotIndex))
             return false;
 
@@ -101,6 +105,7 @@ public static class ItemHelper
     /// </summary>
     public static void UnequipToInventory(Entity item)
     {
+        GameContext.RequireSync();
         if (item.IsNull) return;
 
         item.RemoveTag<ItemEquippedTag>();
@@ -114,6 +119,7 @@ public static class ItemHelper
     /// </summary>
     public static void DropToGround(Entity item, float x, float y, float z = 0)
     {
+        GameContext.RequireSync();
         if (item.IsNull) return;
 
         if (!item.TryGetComponent<ItemOwner>(out var owner)
@@ -152,6 +158,7 @@ public static class ItemHelper
     /// </summary>
     public static Entity RequestDestroy(Entity item)
     {
+        GameContext.RequireSync();
         if (item.IsNull)
             return default;
 

@@ -1,6 +1,6 @@
 # 提案：SyncContext 同步/异步上下文断言
 
-**状态**：待审核
+**状态**：已被 `define-sync-async-context` 取代（Sync/Async 上下文与原生同步入站队列已实施）
 **等级**：fast
 **提案日期**：2026-08-31
 **请求来源**：分析 lik 框架（`async.lua`/`sync.lua` 的 `async._id` + `must()` 断言）后提出的借鉴需求；用户指示"先生成需求暂时不落地"。

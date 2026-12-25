@@ -78,7 +78,11 @@ public static class FrameHelper
     }
 
     /// <summary>销毁 Frame</summary>
-    public static void Destroy(int frame) => DzApi.DzDestroyFrame(frame);
+    public static void Destroy(int frame)
+    {
+        FrameEventRouter.RemoveFrame(frame);
+        DzApi.DzDestroyFrame(frame);
+    }
 
     #endregion
 
@@ -252,10 +256,10 @@ public static class FrameHelper
 
     #region 事件
 
-    /// <summary>注册 UI 事件（同步）</summary>
+    /// <summary>注册 UI 事件；sync=true 时 C# 回调在 Sync 上下文执行，sync=false 时在 Async 上下文执行。</summary>
     public static void OnEvent(int frame, int eventId, Action callback, bool sync = true)
     {
-        DzApi.DzFrameSetScriptByCode(frame, eventId, callback, sync);
+        FrameEventRouter.Register(frame, eventId, callback, sync, async: false);
     }
 
     /// <summary>注册点击事件</summary>
@@ -267,13 +271,13 @@ public static class FrameHelper
     /// <summary>注册鼠标进入事件（异步，用于 Tooltip）</summary>
     public static void OnMouseEnter(int frame, Action callback)
     {
-        DzApi.DzFrameSetScriptByCodeAsync(frame, FrameEvent.MouseEnter, callback);
+        FrameEventRouter.Register(frame, FrameEvent.MouseEnter, callback, sync: false, async: true);
     }
 
     /// <summary>注册鼠标离开事件（异步，用于 Tooltip）</summary>
     public static void OnMouseLeave(int frame, Action callback)
     {
-        DzApi.DzFrameSetScriptByCodeAsync(frame, FrameEvent.MouseLeave, callback);
+        FrameEventRouter.Register(frame, FrameEvent.MouseLeave, callback, sync: false, async: true);
     }
 
     /// <summary>设置 Tooltip</summary>

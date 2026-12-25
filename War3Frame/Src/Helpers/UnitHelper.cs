@@ -21,6 +21,7 @@ public static class UnitHelper
         float x, float y,
         float facing = 270)
     {
+        GameContext.RequireSync();
         // 模板创建负责填充单位基础组件，这里只补充生命周期入口状态。
         var entity = UnitTemplate.Create(templateName, player, x, y, facing);
         entity.AddComponent(new UnitLifeState()
@@ -56,6 +57,7 @@ public static class UnitHelper
     /// </summary>
     public static void RemoveUnit(Entity unit)
     {
+        GameContext.RequireSync();
         if (unit.IsNull) return;
 
         if (unit.TryGetComponent<UnitLifeState>(out var state))
@@ -86,6 +88,7 @@ public static class UnitHelper
     /// </summary>
     public static bool KillUnit(Entity unit, Entity source = default, int chainDepth = 0)
     {
+        GameContext.RequireSync();
         if (unit.IsNull)
             return false;
 
@@ -133,6 +136,7 @@ public static class UnitHelper
     /// </summary>
     public static bool RequestPool(Entity unit)
     {
+        GameContext.RequireSync();
         if (unit.IsNull)
             return false;
 
@@ -163,6 +167,7 @@ public static class UnitHelper
     /// </summary>
     public static bool AcquirePooled(Entity unit)
     {
+        GameContext.RequireSync();
         if (unit.IsNull)
             return false;
 
@@ -198,6 +203,7 @@ public static class UnitHelper
     /// </summary>
     public static bool DiscardPooled(Entity unit)
     {
+        GameContext.RequireSync();
         if (unit.IsNull)
             return false;
 
@@ -307,6 +313,7 @@ public static class UnitHelper
     /// </summary>
     public static void MoveToTask(Entity unit, float targetX, float targetY, float arrivalDistance, MoveReason reason = MoveReason.PlayerCommand)
     {
+        GameContext.RequireSync();
         if (unit.IsNull) return;
 
         var commandToken = War3Frame.Src.Systems.Unit.MoveSystem.NextCommandToken();
@@ -351,6 +358,7 @@ public static class UnitHelper
     /// </summary>
     public static void RequestMoveCommand(Entity unit, MoveOrderType orderType, float targetX, float targetY, int commandToken = 0)
     {
+        GameContext.RequireSync();
         if (!unit.HasComponent<UnitNative>())
         {
             return;
@@ -374,6 +382,7 @@ public static class UnitHelper
     /// </summary>
     public static void CleanupFinalizeEntityDispose(Entity entity)
     {
+        GameContext.RequireSync();
         if (entity.IsNull)
             return;
 

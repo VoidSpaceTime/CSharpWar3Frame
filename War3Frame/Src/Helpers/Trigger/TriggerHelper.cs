@@ -14,6 +14,7 @@ public static class TriggerHelper
     /// <summary>按 Builder 配置创建触发器规则实体。</summary>
     public static Entity Register(EntityStore store, Func<TriggerSpecBuilder, TriggerSpecBuilder> configure)
     {
+        GameContext.RequireSync();
         ArgumentNullException.ThrowIfNull(configure);
         var builder = configure(new TriggerSpecBuilder())
                       ?? throw new InvalidOperationException("触发器配置必须返回 TriggerSpecBuilder");
@@ -23,6 +24,7 @@ public static class TriggerHelper
     /// <summary>按已构建的 TriggerSpec 创建触发器规则实体。</summary>
     public static Entity Register(EntityStore store, TriggerSpec spec)
     {
+        GameContext.RequireSync();
         Validate(spec);
         return store.CreateEntity(spec, new TriggerRuntime());
     }

@@ -32,7 +32,7 @@ public static class UIHitRegistry
     /// <summary>测试隔离。不在玩法路径调用。</summary>
     public static void Reset()
     {
-        UIContext.Default.ClearHits();
+        UIContext.Default.ResetForTests();
         _nextId = 1;
         _nextZ = 1;
     }

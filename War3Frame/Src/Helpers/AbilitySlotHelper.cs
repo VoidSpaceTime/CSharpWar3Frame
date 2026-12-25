@@ -29,6 +29,7 @@ public static class AbilitySlotHelper
         int level = 1,
         Action<Entity>? configure = null)
     {
+        GameContext.RequireSync();
         var ability = Helpers.AbilityHelper.CreateAbility(templateName, level, store: unit.Store);
 
         // 应用技能模板（自动添加效果组件：伤害、弹道、AOE 等）
@@ -47,6 +48,7 @@ public static class AbilitySlotHelper
     /// </summary>
     public static Entity AttachAbilityToSlot(Entity unit, Entity ability, int slotIndex)
     {
+        GameContext.RequireSync();
         if (!TryAttachCore(unit, ability, slotIndex, out var error))
             throw new InvalidOperationException(error);
         return ability;
@@ -129,6 +131,7 @@ public static class AbilitySlotHelper
         int level = 1,
         Action<Entity>? configure = null)
     {
+        GameContext.RequireSync();
         var freeSlot = GetFirstFreeSlot(unit);
         if (freeSlot < 0)
             throw new InvalidOperationException($"单位 {unit.Id} 没有空闲的技能槽位");
@@ -147,6 +150,7 @@ public static class AbilitySlotHelper
     /// <returns>是否成功移除</returns>
     public static bool RemoveAbilityFromSlot(Entity unit, int slotIndex)
     {
+        GameContext.RequireSync();
         return TryRemoveCore(unit, slotIndex, destroyAbility: true);
     }
 
@@ -199,6 +203,7 @@ public static class AbilitySlotHelper
     /// </summary>
     public static void RemoveAllAbilities(Entity unit)
     {
+        GameContext.RequireSync();
         var abilities = GetAllAbilities(unit);
         foreach (var ability in abilities)
         {
@@ -228,6 +233,7 @@ public static class AbilitySlotHelper
     /// <param name="slotB">槽位 B 索引</param>
     public static void SwapAbilities(Entity unit, int slotA, int slotB)
     {
+        GameContext.RequireSync();
         if (slotA == slotB) return;
 
         var abilityA = GetAbilityAtSlot(unit, slotA);
@@ -256,6 +262,7 @@ public static class AbilitySlotHelper
     /// <param name="additionalSlots">要增加的槽位数</param>
     public static void ExpandSlots(Entity unit, int additionalSlots)
     {
+        GameContext.RequireSync();
         if (additionalSlots <= 0) return;
 
         if (unit.TryGetComponent<AbilitySlotContainer>(out var container))
@@ -272,6 +279,7 @@ public static class AbilitySlotHelper
     /// <param name="newMaxSlots">新的最大槽位数</param>
     public static void SetMaxSlots(Entity unit, int newMaxSlots)
     {
+        GameContext.RequireSync();
         if (unit.TryGetComponent<AbilitySlotContainer>(out var container))
         {
             if (newMaxSlots < container.currentCount)

@@ -19,7 +19,7 @@ public enum UIRawKind
 /// <summary>一帧原始输入。坐标已是屏幕比例。</summary>
 public readonly struct UIRawInput
 {
-    public UIRawInput(UIRawKind kind, float x, float y, int playerIndex, int wheel = 0, int key = 0)
+    public UIRawInput(UIRawKind kind, float x, float y, int playerIndex, int wheel = 0, int key = 0, float time = 0f)
     {
         Kind = kind;
         X = x;
@@ -27,6 +27,7 @@ public readonly struct UIRawInput
         PlayerIndex = playerIndex;
         Wheel = wheel;
         Key = key;
+        Time = time;
     }
 
     public UIRawKind Kind { get; }
@@ -37,6 +38,9 @@ public readonly struct UIRawInput
 
     /// <summary>虚拟键码。仅按键事件使用。</summary>
     public int Key { get; }
+
+    /// <summary>事件发生时的本地时间；0 表示由 Pump 参数补齐。</summary>
+    public float Time { get; }
 }
 
 /// <summary>鼠标回调与系统之间的队列。resize 只置全局脏标记。</summary>

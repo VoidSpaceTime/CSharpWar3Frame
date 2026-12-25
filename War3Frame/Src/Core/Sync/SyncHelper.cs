@@ -13,11 +13,31 @@ namespace War3Frame;
 public static class SyncHelper
 {
     private static readonly SortedDictionary<string, Action<JPlayer, string>> _handlers = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> _nativeRegistered = new(StringComparer.Ordinal);
     private static JTrigger _syncTrigger;
     private static bool _initialized;
 
     /// <summary>单 prefix 待发队列；只在主线程访问。</summary>
     private static readonly Dictionary<string, List<string>> _pending = new(StringComparer.Ordinal);
+
+    private readonly struct InboundMessage
+    {
+        public readonly string Prefix;
+        public readonly string Data;
+        public readonly JPlayer? Player;
+
+        public InboundMessage(string prefix, string data, JPlayer? player)
+        {
+            Prefix = prefix;
+            Data = data;
+            Player = player;
+        }
+    }
+
+    /// <summary>原生同步回调写入的入站队列；由 Sync tick 统一分发。</summary>
+    private static readonly Queue<InboundMessage> _inbox = new();
+    internal const int MaxInboundMessages = 256;
+    private static bool _inboundOverflowWarned;
     private static bool _syncRegisterUnavailableWarned;
     private static bool _syncSendUnavailableWarned;
 
@@ -30,8 +50,25 @@ public static class SyncHelper
     /// <summary>测试/工具注入的发送出口；为空时走 DzSyncData。</summary>
     internal static Action<string, string>? TransportOverride { get; set; }
 
-    /// <summary>Entity Store 引用（用于 DecodeEntity）</summary>
-    public static EntityStore? Store { get; set; }
+    private static EntityStore? _store;
+
+    /// <summary>Entity Store 引用（用于 DecodeEntity）；Async 上下文拒绝访问。</summary>
+    public static EntityStore? Store
+    {
+        get
+        {
+            GameContext.RequireSync();
+            return _store;
+        }
+        set
+        {
+            GameContext.RequireSync();
+            _store = value;
+        }
+    }
+
+    /// <summary>测试观察：当前是否已有前缀订阅原生同步事件。</summary>
+    internal static bool IsNativePrefixRegistered(string prefix) => _nativeRegistered.Contains(prefix);
 
     /// <summary>
     /// 初始化同步系统 — 在游戏开始时调用一次
@@ -39,13 +76,21 @@ public static class SyncHelper
     /// </summary>
     public static void Initialize(EntityStore store)
     {
+        GameContext.RequireSync();
         if (_initialized) return;
-        _initialized = true;
         Store = store;
+        _initialized = true;
 
         _syncTrigger = JassApi.CreateTrigger();
         HandleHelper.HandleAdd(_syncTrigger); // 保活：原生 trigger 需登记句柄引用
         JassApi.TriggerAddAction(_syncTrigger, OnSyncReceived);
+
+        // 初始化前已登记的非原生处理器在原生接口可用时补订阅一次。
+        if (War3.GetNativeFunction("DzTriggerRegisterSyncData") != IntPtr.Zero)
+        {
+            foreach (var prefix in _handlers.Keys.ToArray())
+                TryRegisterNativePrefix(prefix);
+        }
     }
 
     /// <summary>是否已执行 Initialize。</summary>
@@ -65,13 +110,7 @@ public static class SyncHelper
         if (prefix.Contains(Separator))
             throw new ArgumentException("同步前缀不得包含 | 分隔符", nameof(prefix));
 
-        if (_handlers.ContainsKey(prefix))
-        {
-            // 同前缀重复注册只更新处理器；原生事件只注册一次，避免重复投递。
-            _handlers[prefix] = handler;
-            return;
-        }
-
+        // 同前缀重复注册只更新处理器；原生事件由 _nativeRegistered 保证只注册一次。
         _handlers[prefix] = handler;
 
         if (_syncTrigger is null)
@@ -83,14 +122,19 @@ public static class SyncHelper
             return;
         }
 
-        // 注册 War3 同步事件监听；DzAPI 缺失时保留本地处理器并降级。
-        if (!HasNativeSyncRegistration)
-        {
+        if (!TryRegisterNativePrefix(prefix))
             WarnOnce(ref _syncRegisterUnavailableWarned, "DzAPI 同步注册接口不可用，跳过原生同步注册（本地处理器保留）");
-            return;
-        }
+    }
 
+    /// <summary>为 prefix 注册一次原生同步事件；已注册或接口不可用时返回 false 且不重复调用。</summary>
+    private static bool TryRegisterNativePrefix(string prefix)
+    {
+        if (_syncTrigger is null || War3.GetNativeFunction("DzTriggerRegisterSyncData") == IntPtr.Zero)
+            return false;
+        if (!_nativeRegistered.Add(prefix))
+            return true;
         DzApi.DzTriggerRegisterSyncData(_syncTrigger, prefix, false);
+        return true;
     }
 
     /// <summary>原生 DzAPI 是否已提供同步注册入口。</summary>
@@ -102,7 +146,7 @@ public static class SyncHelper
     internal static bool TryRegisterNative(string prefix, Action<JPlayer, string> handler)
     {
         Register(prefix, handler);
-        return HasNativeSyncRegistration;
+        return HasNativeSyncRegistration && _nativeRegistered.Contains(prefix);
     }
 
     /// <summary>同一类可选能力缺失只告警一次，避免启动或每帧刷屏。</summary>
@@ -127,6 +171,7 @@ public static class SyncHelper
     /// </summary>
     public static void Dispatch(string prefix, string data, JPlayer? player)
     {
+        GameContext.RequireSync();
         if (string.IsNullOrEmpty(prefix) || !_handlers.TryGetValue(prefix, out var handler))
             return;
 
@@ -143,20 +188,50 @@ public static class SyncHelper
     /// <summary>按外层 "||" 拆分批量载荷，逐条分发；空片段跳过。</summary>
     public static void DispatchPayload(string prefix, string data, JPlayer? player)
     {
+        GameContext.RequireSync();
         foreach (var message in SyncBatch.SplitPayload(data))
             Dispatch(prefix, message, player);
     }
 
+    /// <summary>按外层 "||" 拆分批量载荷并写入入站队列；空片段跳过，超限丢弃最旧消息。</summary>
+    internal static void EnqueuePayload(string prefix, string data, JPlayer? player)
+    {
+        foreach (var message in SyncBatch.SplitPayload(data))
+        {
+            if (_inbox.Count >= MaxInboundMessages)
+            {
+                _inbox.Dequeue();
+                WarnOnce(ref _inboundOverflowWarned, "同步入站队列积压，已丢弃最旧消息");
+            }
+            _inbox.Enqueue(new InboundMessage(prefix, message, player));
+        }
+    }
+
+    /// <summary>在 Sync tick 中按入站顺序分发全部同步消息；单条异常由 Dispatch 隔离。</summary>
+    internal static void DispatchInbox()
+    {
+        GameContext.RequireSync();
+        while (_inbox.Count > 0)
+        {
+            var message = _inbox.Dequeue();
+            Dispatch(message.Prefix, message.Data, message.Player);
+        }
+    }
+
+    /// <summary>当前待分发入站消息数（测试观察用）。</summary>
+    internal static int InboundCount => _inbox.Count;
+
     /// <summary>
-    /// Trigger 回调 — 所有玩家都会执行
+    /// Trigger 回调 — 所有玩家都会执行；只入队，业务处理器在 Sync tick 分发。
     /// </summary>
     private static void OnSyncReceived()
     {
+        using var scope = GameContext.EnterAsync();
         var prefix = DzApi.DzGetTriggerSyncPrefix();
         var data = DzApi.DzGetTriggerSyncData();
         var player = DzApi.DzGetTriggerSyncPlayer();
 
-        DispatchPayload(prefix, data, player);
+        EnqueuePayload(prefix, data, player);
     }
 
     #region 发送队列
@@ -219,18 +294,13 @@ public static class SyncHelper
             queue.RemoveRange(0, consumed);
 
         if (queue.Count == 0)
-        {
             _pending.Remove(prefix);
-            _lastFlush.Remove(prefix);
-        }
-        else
-        {
-            _lastFlush[prefix] = now;
-        }
 
         if (payload.Length == 0)
             return;
 
+        // 空队列后仍保留上次发送时间，防止重新入队时绕过 0.07s 限流。
+        _lastFlush[prefix] = now;
         SendPayload(prefix, payload);
     }
 
@@ -259,9 +329,12 @@ public static class SyncHelper
     internal static void ResetForTests()
     {
         _pending.Clear();
+        _inbox.Clear();
         _lastFlush.Clear();
+        _nativeRegistered.Clear();
         _syncRegisterUnavailableWarned = false;
         _syncSendUnavailableWarned = false;
+        _inboundOverflowWarned = false;
         TransportOverride = null;
     }
 

@@ -12,6 +12,7 @@ public static partial class AbilityHelper
         Action<Entity>? configure = null,
         EntityStore? store = null)
     {
+        GameContext.RequireSync();
         store ??= Game.Store;
 
         var entity = store.CreateEntity(new AbilityBase
@@ -35,6 +36,7 @@ public static partial class AbilityHelper
 
     public static void RemoveAbility(Entity ability)
     {
+        GameContext.RequireSync();
         if (ability.IsNull) return;
         RemoveAllStats(ability);
         ability.DeleteEntity();
@@ -47,6 +49,7 @@ public static partial class AbilityHelper
         int level = 1,
         Action<Entity>? configure = null)
     {
+        GameContext.RequireSync();
         return AbilitySlotHelper.AddAbilityToSlot(unit, templateName, slotIndex, level, configure);
     }
 
@@ -56,6 +59,7 @@ public static partial class AbilityHelper
         int level = 1,
         Action<Entity>? configure = null)
     {
+        GameContext.RequireSync();
         return AbilitySlotHelper.AddAbility(unit, templateName, level, configure);
     }
 
@@ -69,6 +73,7 @@ public static partial class AbilityHelper
     /// </summary>
     public static void EnterCooldownOrReady(Entity ability)
     {
+        GameContext.RequireSync();
         var cooldown = GetCooldown(ability);
         if (!ability.TryGetComponent<AbilityBase>(out var abilityBase))
             return;

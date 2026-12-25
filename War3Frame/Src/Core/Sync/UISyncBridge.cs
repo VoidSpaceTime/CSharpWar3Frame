@@ -68,10 +68,23 @@ public static class UISyncBridge
         if (!UIRuntime.NativeReady || !SyncHelper.IsInitialized || !_registeredPrefixes.Add(prefix))
             return;
 
-        var registered = SyncHelper.TryRegisterNative(prefix, (player, data) =>
-            _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player }));
+        var registered = SyncHelper.TryRegisterNative(prefix, (player, data) => EnqueueInbound(prefix, data, player));
         if (!registered)
             _registeredPrefixes.Remove(prefix);
+    }
+
+    private static void EnqueueInbound(string prefix, string data, JPlayer? player)
+    {
+        _pending.Enqueue(new UISyncRequest { Prefix = prefix, Data = data, player = player });
+    }
+
+    /// <summary>回归用：在不依赖原生初始化的情况下把已 Consume 的 prefix 接到 SyncHelper 入站链路。</summary>
+    internal static bool BindConsumerForTests(string prefix)
+    {
+        if (!_consumers.ContainsKey(prefix))
+            return false;
+        SyncHelper.Register(prefix, (player, data) => EnqueueInbound(prefix, data, player));
+        return true;
     }
 
     /// <summary>发送一次同步数据。非原生环境直接入队，便于逻辑验证。</summary>
@@ -89,6 +102,7 @@ public static class UISyncBridge
     /// <summary>把本帧收到的同步数据写入 ECS 请求。</summary>
     public static void Flush(EntityStore store)
     {
+        GameContext.RequireSync();
         while (_pending.Count > 0)
             store.CreateEntity(_pending.Dequeue());
     }
@@ -96,8 +110,17 @@ public static class UISyncBridge
     /// <summary>分发一条请求到消费处理器；未注册前缀丢弃（实体仍由消费系统删除）。</summary>
     internal static void Dispatch(string prefix, string data, JPlayer? player)
     {
-        if (_consumers.TryGetValue(prefix, out var handler))
+        if (!_consumers.TryGetValue(prefix, out var handler))
+            return;
+
+        try
+        {
             handler(player!, data);
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine($"[War3Frame] UI 同步处理器异常 prefix={prefix} player={player?.Handle}: {exception.Message}");
+        }
     }
 
     /// <summary>测试隔离：清空待处理队列、接收注册与消费处理器。</summary>

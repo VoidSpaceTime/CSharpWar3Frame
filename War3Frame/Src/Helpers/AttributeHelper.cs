@@ -152,6 +152,7 @@ public static partial class AttributeHelper
     // Percent 系需要作者先在模板声明 base，否则按 0 计算是作者责任）。
     public static Entity GetOrCreateAttr(Entity unit, int typeId, float baseValue = 0f)
     {
+        GameContext.RequireSync();
         if (TryGetAttr(unit, typeId, out var attr))
             return attr;
 
@@ -185,6 +186,7 @@ public static partial class AttributeHelper
     // 写回 current 时强制夹紧，避免恢复/扣减把资源写出合法区间。
     public static void SetCurrent(Entity entity, int typeId, float value)
     {
+        GameContext.RequireSync();
         if (TryGetAttr(entity, typeId, out var attr))
         {
             if (attr.TryGetComponent<AttrValue>(out var val))
@@ -200,6 +202,7 @@ public static partial class AttributeHelper
     // 在现值基础上做增量修改，常用于治疗、消耗和周期恢复。
     public static float ModifyCurrent(Entity unit, int typeId, float delta)
     {
+        GameContext.RequireSync();
         if (TryGetAttr(unit, typeId, out var attr))
         {
             if (attr.TryGetComponent<AttrValue>(out var val))
@@ -230,6 +233,7 @@ public static partial class AttributeHelper
     // 清理前先删除依赖于属性的 modifier，再移除属性本体，避免悬挂关系。
     public static void RemoveAllAttrs(Entity entity)
     {
+        GameContext.RequireSync();
         var relations = entity.GetRelations<HasAttr>();
         var toDelete = new List<Entity>();
 

@@ -37,6 +37,7 @@ public static class AuraHelper
         bool affectEnemies = false,
         float updateInterval = 0.5f)
     {
+        GameContext.RequireSync();
         if (owner.IsNull || !ReferenceEquals(store, owner.Store))
             throw new ArgumentException("光环与 owner 必须属于同一 Store", nameof(owner));
         var aura = store.CreateEntity(
@@ -96,6 +97,7 @@ public static class AuraHelper
     /// </summary>
     public static void RemoveAura(Entity owner, string auraId)
     {
+        GameContext.RequireSync();
         var modifiers = owner.GetIncomingLinks<AuraOwner>();
 
         foreach (var link in modifiers)
@@ -119,6 +121,7 @@ public static class AuraHelper
     /// </summary>
     public static void RemoveAllAuras(Entity owner)
     {
+        GameContext.RequireSync();
         var modifiers = owner.GetIncomingLinks<AuraOwner>();
         var toDelete = new List<Entity>();
 

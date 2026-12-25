@@ -11,6 +11,24 @@ public sealed class UIContext
     /// <summary>进程内默认上下文，静态门面都转调它。</summary>
     public static UIContext Default { get; } = new();
 
+    private static readonly List<UIContext> _activeContexts = [];
+
+    /// <summary>当前已 Build 根控件的活动上下文。</summary>
+    internal static IReadOnlyList<UIContext> ActiveContexts => _activeContexts;
+
+    /// <summary>登记活动上下文，供主 tick 统一投影。</summary>
+    internal static void RegisterActive(UIContext context)
+    {
+        if (!_activeContexts.Contains(context))
+            _activeContexts.Add(context);
+    }
+
+    /// <summary>移除活动上下文；根控件销毁后不再参与主 tick 投影。</summary>
+    internal static void UnregisterActive(UIContext context)
+    {
+        _activeContexts.Remove(context);
+    }
+
     private readonly Dictionary<int, UIComponent> _hits = new();
 
     /// <summary>本上下文的根容器（由 UIKit.Build 写入）。</summary>
@@ -139,4 +157,14 @@ public sealed class UIContext
     internal void RemoveHit(UIComponent control) => _hits.Remove(control.ControlId);
 
     internal void ClearHits() => _hits.Clear();
+
+    /// <summary>测试复位：清空命中表、布局队列和输入状态，避免跨用例残留。</summary>
+    internal void ResetForTests()
+    {
+        ResetInputState();
+        _hits.Clear();
+        _layoutQueue.Clear();
+        LayoutDirty = false;
+        Focused = null;
+    }
 }

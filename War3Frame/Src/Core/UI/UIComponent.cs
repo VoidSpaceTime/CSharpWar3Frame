@@ -121,6 +121,17 @@ public abstract class UIComponent
         Context.EnqueueLayoutClosure(this);
     }
 
+    /// <summary>标记纯视觉属性变化，等待下一次布局/投影刷新。</summary>
+    protected void InvalidateVisual()
+    {
+        Context.EnqueueLayout(this);
+    }
+
+    /// <summary>子类投影纯视觉属性（文本等）；在 Project 遍历时调用。</summary>
+    internal virtual void ProjectVisual()
+    {
+    }
+
     /// <summary>布局测量使用的尺寸：当前尺寸与最小尺寸取大。</summary>
     public UIVec LayoutMinSize => new(MathF.Max(Anchor.W, _minSize.X), MathF.Max(Anchor.H, _minSize.Y));
 
@@ -179,12 +190,12 @@ public abstract class UIComponent
         set
         {
             _alpha = value;
-            if (UIRuntime.NativeReady && Handle != 0)
-                FrameHelper.SetAlpha(Handle, value);
+            InvalidateVisual();
         }
     }
 
     private int _alpha = 255;
+    private int _projectedAlpha = 255;
 
     /// <summary>是否进入命中注册表。文本与装饰默认 false。</summary>
     public bool Interactive { get; protected set; }
@@ -398,6 +409,13 @@ public abstract class UIComponent
             FrameHelper.SetAbsPos(control.Handle, left, bottom);
         }
 
+        if (control.Handle != 0 && control._alpha != control._projectedAlpha)
+        {
+            FrameHelper.SetAlpha(control.Handle, control._alpha);
+            control._projectedAlpha = control._alpha;
+        }
+
+        control.ProjectVisual();
         foreach (var child in control.Children)
             Project(child);
     }
@@ -467,6 +485,7 @@ internal sealed class UIRootFrame : UIFrame
 public class UIText : UIComponent
 {
     private string _text = "";
+    private string _projectedText = "";
     private bool _colorOverridden;
     private bool _fontOverridden;
 
@@ -482,8 +501,7 @@ public class UIText : UIComponent
         set
         {
             _text = value;
-            if (UIRuntime.NativeReady && Handle != 0)
-                FrameHelper.SetText(Handle, value);
+            InvalidateVisual();
         }
     }
 
@@ -492,6 +510,7 @@ public class UIText : UIComponent
         MouseFilter = MouseFilter.Ignore;
         Interactive = false;
         _text = text;
+        _projectedText = text;
         if (UIRuntime.NativeReady)
         {
             if (string.IsNullOrEmpty(template))
@@ -505,6 +524,14 @@ public class UIText : UIComponent
                     FrameHelper.SetText(Handle, text);
             }
         }
+    }
+
+    internal override void ProjectVisual()
+    {
+        if (!UIRuntime.NativeReady || Handle == 0 || string.Equals(_text, _projectedText, StringComparison.Ordinal))
+            return;
+        FrameHelper.SetText(Handle, _text);
+        _projectedText = _text;
     }
 
     /// <summary>设置文字颜色 (0-255)；之后主题不再覆盖该控件颜色。</summary>
@@ -552,6 +579,7 @@ public class UIText : UIComponent
 public class UITextArea : UIComponent
 {
     private string _text = "";
+    private string _projectedText = "";
 
     /// <summary>文本内容。</summary>
     public string Text
@@ -560,8 +588,7 @@ public class UITextArea : UIComponent
         set
         {
             _text = value;
-            if (UIRuntime.NativeReady && Handle != 0)
-                FrameHelper.SetText(Handle, value);
+            InvalidateVisual();
         }
     }
 
@@ -573,6 +600,15 @@ public class UITextArea : UIComponent
         _text = text;
         if (UIRuntime.NativeReady)
             Handle = FrameHelper.CreateByTag("TEXTAREA", $"WF_TextArea{ControlId}", parent, UILoader.TextAreaTemplate);
+        _projectedText = text;
+    }
+
+    internal override void ProjectVisual()
+    {
+        if (!UIRuntime.NativeReady || Handle == 0 || string.Equals(_text, _projectedText, StringComparison.Ordinal))
+            return;
+        FrameHelper.SetText(Handle, _text);
+        _projectedText = _text;
     }
 }
 
@@ -668,7 +704,7 @@ public class UIButton : UIComponent
         if (UIRuntime.NativeReady)
             Handle = FrameHelper.CreateBackdrop(parent);
         if (iconPath == null) return;
-        Icon = new UITexture(parent, iconPath);
+        Icon = new UITexture(Handle, iconPath);
         AddChild(Icon);
         Icon.FillParent();
     }
@@ -718,11 +754,11 @@ public class UISlot : UIComponent
         if (UIRuntime.NativeReady)
             Handle = FrameHelper.CreateBackdrop(parent, "UI\\Widgets\\EscMenu\\Human\\editbox-background.blp");
 
-        Icon = new UITexture(parent);
+        Icon = new UITexture(Handle);
         AddChild(Icon);
         Icon.FillParent();
 
-        CountText = new UIText(parent, "");
+        CountText = new UIText(Handle, "");
         AddChild(CountText);
         CountText.Size = new UIVec(size * 0.4f, size * 0.3f);
         CountText.SetPoint(FramePoint.BottomRight, this, FramePoint.BottomRight, -0.001f, 0.001f);
@@ -791,12 +827,12 @@ public class UITooltip : UIComponent
         }
 
         Visible = false;
-        Title = new UIText(parent, "");
+        Title = new UIText(Handle, "");
         AddChild(Title);
         Title.Size = new UIVec(width - 0.01f, 0.02f);
         Title.SetPoint(FramePoint.TopLeft, this, FramePoint.TopLeft, 0.005f, -0.005f);
 
-        Description = new UIText(parent, "");
+        Description = new UIText(Handle, "");
         AddChild(Description);
         Description.Size = new UIVec(width - 0.01f, 0.05f);
         Description.SetPoint(FramePoint.TopLeft, Title, FramePoint.BottomLeft, 0f, -0.003f);

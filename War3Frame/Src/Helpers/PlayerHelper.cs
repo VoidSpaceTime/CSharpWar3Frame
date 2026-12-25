@@ -34,7 +34,12 @@ public static class PlayerHelper
     /// 只在游戏开始时调用一次；重复调用会重建联盟状态与 dirty 标记。
     /// </summary>
     public static void InitializePlayers(ref PlayerNative[] players)
+        => InitializePlayers(ref players, null);
+
+    /// <summary>使用可选的 Native 联盟快照初始化玩家；快照只写 ECS 位，不标记 dirty。</summary>
+    internal static void InitializePlayers(ref PlayerNative[] players, byte[][]? initialAlliances)
     {
+        GameContext.RequireSync();
         // 先整体校验，避免中途抛异常后把静态镜像写坏。
         foreach (var player in players)
         {
@@ -45,10 +50,15 @@ public static class PlayerHelper
 
         _players = players;
 
-        // 玩家实体挂载联盟状态组件（ECS 真相）。
+        // 玩家实体挂载联盟状态组件（ECS 真相）；有原生快照时以其为初值。
         foreach (var player in _players)
         {
             var state = PlayerAllianceState.Create(MaxPlayers);
+            if (initialAlliances != null && player.index < initialAlliances.Length
+                && initialAlliances[player.index] is { } snapshot)
+            {
+                Array.Copy(snapshot, state.bits, Math.Min(snapshot.Length, state.bits.Length));
+            }
             state.bits[player.index] = PlayerAllianceState.AllianceBitBasic;
             player.getentity.AddComponent(state);
         }
@@ -59,6 +69,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetName(ref PlayerNative player, string name)
     {
+        GameContext.RequireSync();
         ArgumentNullException.ThrowIfNull(name);
         // ECS 组件是真相：更新实体上的 PlayerNative，再同步数组镜像。
         player.name = name;
@@ -73,6 +84,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetColor(ref PlayerNative player, int color)
     {
+        GameContext.RequireSync();
         player.color = color;
         player.getentity.AddComponent(player);
         _players[player.index] = player;
@@ -85,6 +97,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetAlliance(PlayerNative playerA, PlayerNative playerB, bool allied)
     {
+        GameContext.RequireSync();
         // 基础同盟是双向关系：A→B 与 B→A 都要写位并打 Dirty。
         SetAllianceBit(playerA, playerB, PlayerAllianceState.AllianceBitNeutral, false);
         SetAllianceBit(playerB, playerA, PlayerAllianceState.AllianceBitNeutral, false);
@@ -97,6 +110,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetVision(PlayerNative playerA, PlayerNative playerB, bool flag)
     {
+        GameContext.RequireSync();
         // 视野/控制类关系不改变阵营关系，只同步联盟位（单向：A 授予 B 视野）。
         SetAllianceBit(playerA, playerB, PlayerAllianceState.AllianceBitVision, flag);
     }
@@ -106,6 +120,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetControl(PlayerNative playerA, PlayerNative playerB, bool flag)
     {
+        GameContext.RequireSync();
         SetAllianceBit(playerA, playerB, PlayerAllianceState.AllianceBitControl, flag);
     }
 
@@ -114,6 +129,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetFullControl(PlayerNative playerA, PlayerNative playerB, bool flag)
     {
+        GameContext.RequireSync();
         SetAllianceBit(playerA, playerB, PlayerAllianceState.AllianceBitFullControl, flag);
     }
 
@@ -122,6 +138,7 @@ public static class PlayerHelper
     /// </summary>
     public static void SetNeutral(PlayerNative playerA, PlayerNative playerB, bool flag)
     {
+        GameContext.RequireSync();
         SetAllianceBit(playerA, playerB, PlayerAllianceState.AllianceBitNeutral, flag);
         SetAllianceBit(playerB, playerA, PlayerAllianceState.AllianceBitNeutral, flag);
     }
