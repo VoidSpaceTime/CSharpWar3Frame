@@ -22,6 +22,8 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
     /// </summary>
     public float Interval => 0.03125f;
 
+    private static readonly Lazy<int> MoveOrderId = new(() => JassApi.OrderId("move"));
+
     /// <summary>
     /// 单位原生同步声明：声明某个属性如何投影到原生层。
     /// 仅供本系统使用，不对外暴露投影规则。
@@ -75,6 +77,7 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
         // Position / 快照写回是 AddComponent（结构变更），不能在 Query 迭代内执行：先收集，循环外写回。
         var posUpdates = new List<(Entity entity, Position pos)>();
         var snapUpdates = new List<(Entity entity, UnitNativeSyncSnapshot snapshot)>();
+        var nativeUpdates = new List<(Entity entity, UnitNative native)>();
         var scaleTags = new List<Entity>();
 
         Query.ForEachEntity((ref UnitNative native, Entity entity) =>
@@ -129,6 +132,10 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
             {
                 snapUpdates.Add((entity, snapshot));
             }
+
+            native.orderSynced = true;
+            native.isMoveOrder = JassApi.GetUnitCurrentOrder(native.unit) == MoveOrderId.Value;
+            nativeUpdates.Add((entity, native));
         });
 
         foreach (var (entity, position) in posUpdates)
@@ -141,6 +148,12 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
         {
             if (!entity.IsNull)
                 entity.AddComponent(snapshot);
+        }
+
+        foreach (var (entity, native) in nativeUpdates)
+        {
+            if (!entity.IsNull)
+                entity.AddComponent(native);
         }
 
         foreach (var entity in scaleTags)

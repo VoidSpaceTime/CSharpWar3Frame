@@ -77,6 +77,10 @@ public struct UnitNative : IComponent
 {
     public JUnit unit;
     public JPlayer player;
+    /// <summary>是否已同步过原生当前订单快照。</summary>
+    public bool orderSynced;
+    /// <summary>原生当前订单是否为 move。</summary>
+    public bool isMoveOrder;
 }
 
 /// <summary>原生生命/法力上限已统一为 10000；原生同步系统首次见到该单位时打标，只处理一次。</summary>

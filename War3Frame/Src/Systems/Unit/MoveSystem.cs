@@ -27,6 +27,7 @@ public class MoveSystem : QuerySystem<MoveCommand, Position>, ITimedSystem
         // 先收集本轮的推进决策，循环外统一应用。
         var interrupted = new List<(Entity unit, int token)>();
         var overridden = new List<(Entity unit, int token)>();
+        var nativeOverridden = new List<(Entity unit, int token)>();
         var arrived = new List<(Entity unit, MoveCommand move)>();
         var moving = new List<(Entity unit, MoveCommand move, Position pos)>();
 
@@ -53,6 +54,12 @@ public class MoveSystem : QuerySystem<MoveCommand, Position>, ITimedSystem
             {
                 arrived.Add((unit, move));
             }
+            else if (move.issued && move.orderType == MoveOrderType.Move
+                     && unit.TryGetComponent<UnitNative>(out var native)
+                     && native.orderSynced && !native.isMoveOrder)
+            {
+                nativeOverridden.Add((unit, move.commandToken));
+            }
             else
             {
                 moving.Add((unit, move, pos));
@@ -73,6 +80,15 @@ public class MoveSystem : QuerySystem<MoveCommand, Position>, ITimedSystem
         {
             if (unit.IsNull) continue;
             EmitOutcome(unit, token, MoveOutcomeType.Overridden);
+            unit.RemoveComponent<MoveExecutionState>();
+        }
+
+        foreach (var (unit, token) in nativeOverridden)
+        {
+            if (unit.IsNull) continue;
+            EmitOutcome(unit, token, MoveOutcomeType.Overridden);
+            unit.RemoveTag<MovingTag>();
+            unit.RemoveComponent<MoveCommand>();
             unit.RemoveComponent<MoveExecutionState>();
         }
 

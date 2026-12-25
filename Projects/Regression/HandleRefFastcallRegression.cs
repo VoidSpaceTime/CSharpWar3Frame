@@ -86,7 +86,12 @@ internal static partial class HandleRefFastcallRegression
         Check.That(record[3] == 0, "handleContext 0 skips the native call");
 
         const int context = 0x5A5A1234;
+        *(nint*)(vm + 0x28A0) = 0;
         *(nint*)(vm + 0x28A4) = context;
+        jass.AddHandleReference(0x100001);
+        Check.That(record[3] == 0, "target 0 skips the native call");
+
+        *(nint*)(vm + 0x28A0) = code;
         for (var i = 1; i <= 1000; i++)
         {
             var handle = 0x100000 + i;
@@ -105,6 +110,40 @@ internal static partial class HandleRefFastcallRegression
         Check.That(VirtualQuery(stub.Value, (nint)info, 28) != 0, "query thunk page");
         Check.That(info[2] == PageReadWrite && info[5] == PageExecuteRead,
             $"thunk page allocate=0x{info[2]:X} protect=0x{info[5]:X}");
+
+        VerifyHandleReferenceBounds(jass, vm);
+    }
+
+    /// <summary>验证 GetHandleReference 的索引 0、上界、负/零句柄与空 VM 保护。</summary>
+    private static unsafe void VerifyHandleReferenceBounds(War3.JassVM jass, byte* vm)
+    {
+        var ctx = (byte*)NativeMemory.AllocZeroed(16);
+        var arr = (byte*)NativeMemory.AllocZeroed(0x200);
+        var objects = (byte*)NativeMemory.AllocZeroed(64);
+        try
+        {
+            *(nint*)ctx = (nint)arr;
+            *(int*)(arr + 0x198) = 3;
+            *(nint*)(arr + 0x19C) = (nint)objects;
+            *(uint*)(objects + 0) = 7;
+            *(uint*)(objects + 12) = 8;
+            *(uint*)(objects + 24) = 9;
+            *(nint*)(vm + 0x28A4) = (nint)ctx;
+
+            Check.That(jass.GetHandleReference(0x100000) == 7, "index 0 is valid");
+            Check.That(jass.GetHandleReference(0x100001) == 8, "index 1 resolves");
+            Check.That(jass.GetHandleReference(0x100002) == 9, "index 2 resolves");
+            Check.That(jass.GetHandleReference(0x100003) == 0, "index equal to size is rejected");
+            Check.That(jass.GetHandleReference(0x0FFFFF) == 0, "handle below base is rejected");
+            Check.That(jass.GetHandleReference(0) == 0, "null handle is rejected");
+            Check.That(new War3.JassVM(0).GetHandleReference(0x100000) == 0, "empty VM returns 0");
+        }
+        finally
+        {
+            NativeMemory.Free(ctx);
+            NativeMemory.Free(arr);
+            NativeMemory.Free(objects);
+        }
     }
 
     /// <summary>非 x86 进程：x86 机器码不能执行，必须在调用目标之前抛出 PlatformNotSupportedException。</summary>

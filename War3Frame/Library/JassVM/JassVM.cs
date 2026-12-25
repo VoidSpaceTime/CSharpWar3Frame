@@ -184,15 +184,19 @@ namespace War3Frame
 
             private void SetHandleReference(nint handle, bool sub)
             {
+                if (RealJassVM == 0)
+                    return;
+
                 unsafe
                 {
+                    nint target = *(nint*)(RealJassVM + 0x28A0);
                     nint handleContext = *(nint*)(RealJassVM + 0x28A4);
-                    if (handleContext == 0)
+                    if (target == 0 || handleContext == 0)
                         return;
 
                     // War3 句柄引用函数为 fastcall（handle→ECX、sub→EDX、handleContext 在栈上）；
                     // .NET 10 x86 JIT 与 NativeAOT 都不支持 unmanaged[Fastcall]，经转换桩调用。
-                    FastcallThunk.Call(*(nint*)(RealJassVM + 0x28A0), handle, sub ? 1 : 0, handleContext);
+                    FastcallThunk.Call(target, handle, sub ? 1 : 0, handleContext);
                 }
             }
 
@@ -208,12 +212,16 @@ namespace War3Frame
 
             public uint GetHandleReference(nint handle)
             {
+                if (RealJassVM == 0)
+                    return 0;
+
+                long raw = (long)handle;
+                if (raw < 0x100000 || raw > 0x100000L + int.MaxValue)
+                    return 0;
+
                 unsafe
                 {
-                    int h = (int)handle - 0x100000;
-                    if (h <= 0)
-                        return 0;
-
+                    var h = (uint)(raw - 0x100000);
                     nint handleContext = *(nint*)(RealJassVM + 0x28A4);
                     if (handleContext == 0)
                         return 0;
@@ -223,14 +231,14 @@ namespace War3Frame
                         return 0;
 
                     int size = *(int*)(arrayPtr + 0x198);
-                    if (h > size)
+                    if (size <= 0 || h >= (uint)size)
                         return 0;
 
                     nint objectsPtr = *(nint*)(arrayPtr + 0x19C);
                     if (objectsPtr == 0)
                         return 0;
 
-                    nint objectPtr = objectsPtr + h * 12;
+                    nint objectPtr = objectsPtr + (nint)h * 12;
                     return *(uint*)objectPtr;
                 }
             }
@@ -334,7 +342,7 @@ namespace War3Frame
             MainJassVM.Value.SubHandleReference(handle);
         }
 
-        /// <summary>读取句柄在主 JassVM 句柄表中的引用计数；用于客户端核对登记/注销是否生效。</summary>
+        /// <summary>读取句柄在主 JassVM 句柄表中的引用计数；用于客户端核对登记/注销是否生效；需在主线程且 War3 初始化后调用，非法/越界句柄或 VM 不可用时返回 0 且无副作用。</summary>
         public static uint GetHandleReference(nint handle)
         {
             return MainJassVM.Value.GetHandleReference(handle);
