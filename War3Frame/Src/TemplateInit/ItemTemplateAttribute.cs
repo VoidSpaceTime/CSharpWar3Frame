@@ -41,7 +41,11 @@ public static partial class ItemTemplate
     /// </summary>
     public static void Register(string name, IItemTemplate template)
     {
-        _templates[name] = template;
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(template);
+        if (_templates.ContainsKey(name))
+            throw new InvalidOperationException($"Item template '{name}' 已注册，禁止覆盖");
+        _templates.Add(name, template);
     }
 
     /// <summary>

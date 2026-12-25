@@ -49,6 +49,7 @@ internal static class AbilityPassiveTriggers
 
 /// <summary>伤害事实驱动的被动：OnOwnerDamaged / OnOwnerDealDamage / OnHit。</summary>
 [SystemRegister(SystemKind.Interval, 130)]
+[EventListenerSystem]
 public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
 {
     private readonly List<(Entity Source, Entity Target, DamageSrc SourceKind, int Depth)> _pending = new();
@@ -82,6 +83,7 @@ public class AbilityPassiveTriggerSystem : QuerySystem<DamageEvent>
 
 /// <summary>死亡事实驱动的被动：拥有者死亡时触发 OnDeath，目标为击杀者（可能为空）。</summary>
 [SystemRegister(SystemKind.Interval, 130)]
+[EventListenerSystem]
 public class AbilityPassiveDeathSystem : QuerySystem<UnitDiedEvent>
 {
     private readonly List<(Entity Unit, Entity Source, int Depth)> _pending = new();

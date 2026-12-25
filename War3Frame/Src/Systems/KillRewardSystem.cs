@@ -10,6 +10,7 @@ namespace War3Frame.Systems;
 /// 事件实体留给 EventCleanupSystem（order 132）统一清理，本系统不删除，允许多监听。
 /// </summary>
 [SystemRegister(SystemKind.Interval, 126)]
+[EventListenerSystem]
 public class KillRewardSystem : QuerySystem<UnitDiedEvent>
 {
     // Friflo 约束：Query 迭代内禁止结构变更，先收集快照，循环外统一派发。

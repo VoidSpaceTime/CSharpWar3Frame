@@ -541,3 +541,51 @@ Health、Mana 等资源属性写入当前值时 SHALL 以 `0` 为下界、以 `m
 
 - **WHEN** 宿主实体带有有效 `owner` 的到期 `TimerTask`
 - **THEN** 计时任务仍按原语义触发并按 `mode` 移除或续期
+
+### Requirement: 玩家联盟初值从原生读取
+
+`Game.War3Init` SHALL 通过 Native 层读取每个玩家对的原生 `GetPlayerAlliance` 快照并写入 `PlayerAllianceState.bits`，使 ECS 默认阵营与地图原生联盟设置一致。初始化 SHALL NOT 写入 `PlayerDirty`；`PlayerHelper` MUST NOT 直接调用原生 API；无快照的工具/回归初始化保持默认（自身 Ally、其余 Enemy）。
+
+#### Scenario: 原生同盟玩家
+
+- **WHEN** 地图原生设置中玩家 0 与玩家 1 为同盟且共享视野
+- **THEN** 初始化后 ECS 中两者关系为 Ally 且 Vision 位为真
+- **AND** 玩家 0/1 均无 `PlayerDirty`
+
+#### Scenario: 无快照默认初始值
+
+- **WHEN** 工具或回归调用无快照的 `PlayerHelper.InitializePlayers`
+- **THEN** 自身为 Ally，其余玩家为 Enemy
+
+### Requirement: 原生联盟标志映射规则
+
+`PlayerAllianceState.FromNativeFlags` SHALL 把原生联盟标志映射为 ECS 联盟位：`Passive=false` 为 Enemy；`Passive=true` 且任一 `HELP_REQUEST`/`HELP_RESPONSE`/`SHARED_SPELLS` 为真时为 Ally；仅 `Passive=true` 时为 Neutral；`SHARED_VISION`/`SHARED_CONTROL`/`SHARED_ADVANCED_CONTROL` 分别映射 Vision/Control/FullControl 位。
+
+#### Scenario: 原生中立与敌对
+
+- **WHEN** 原生仅开启 `ALLIANCE_PASSIVE` 或全部关闭
+- **THEN** ECS 关系分别初始化为 Neutral 与 Enemy
+
+#### Scenario: 共享控制标志
+
+- **WHEN** 原生开启 `SHARED_CONTROL` 或 `SHARED_ADVANCED_CONTROL`
+- **THEN** ECS 对应 Control / FullControl 位为真
+
+### Requirement: 事件监听系统默认节拍与顺序契约
+
+读取事件实体的监听系统 SHALL 使用 `SystemKind.Interval` 注册，`order` MUST 小于 `EventCleanupSystem` 的 132，且 MUST NOT 实现 `ITimedSystem` 声明正间隔（使用 Root 默认节拍）。监听系统 SHALL 显式标记 `[EventListenerSystem]`；违反契约的系统 MUST 在声明位置报编译错误且不生成注册。
+
+#### Scenario: 默认节拍监听系统
+
+- **WHEN** 框架系统带 `[EventListenerSystem]` 且注册为 `SystemKind.Interval`、order < 132、未实现 `ITimedSystem`
+- **THEN** 生成器正常生成注册，系统与 `EventCleanupSystem` 使用同一 Root 节拍并先于清理执行
+
+#### Scenario: 自定义间隔被拒绝
+
+- **WHEN** 带 `[EventListenerSystem]` 的系统实现 `ITimedSystem` 或注册为 `SystemKind.Immediate`
+- **THEN** 生成器在声明位置报错，且不生成该系统注册
+
+#### Scenario: 清理边界或之后被拒绝
+
+- **WHEN** 带 `[EventListenerSystem]` 的系统 order ≥ 132
+- **THEN** 生成器在声明位置报错，且不生成该系统注册

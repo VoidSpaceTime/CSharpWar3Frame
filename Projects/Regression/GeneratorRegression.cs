@@ -20,6 +20,7 @@ internal static class GeneratorRegression
         tests.Add(new("generator", "real-project-templates", RealTemplates));
         tests.Add(new("generator", "framework-global-system-order", FrameworkSystems));
         tests.Add(new("generator", "immediate-system-rejects-timed-interface", ImmediateTimerContract));
+        tests.Add(new("generator", "event-listener-system-contract", EventListenerContract));
         tests.Add(new("generator", "aot-schema-registration", AotSchema));
         tests.Add(new("generator", "schema-rejects-generic-and-file-local-containers", InvalidSchemaContainers));
         tests.Add(new("generator", "analyzer-does-not-inherit-payload-platform", AnalyzerPlatform));
@@ -320,6 +321,75 @@ internal static class GeneratorRegression
         Check.That(!generated.Contains("BadTimed"), "the rejected Immediate system is not registered");
         Check.That(generated.Contains("Root.Add(new global::GoodTimed());"),
             "an Interval system implementing ITimedSystem still registers with its own interval");
+    }
+
+    /// <summary>EventListenerSystem 必须为默认 Interval、order &lt; 132 且绑定 SystemRegister。</summary>
+    private static void EventListenerContract()
+    {
+        var sources = new[]
+        {
+            "global using System;",
+            CompilationTest.Read("War3Frame/Src/Systems/SystemRegisterAttribute.cs"),
+            """
+            using Friflo.Engine.ECS.Systems;
+            using War3Frame;
+            using War3Frame.Systems;
+            namespace War3Frame {
+                public static partial class Game {
+                    private static readonly RecordingRoot Root = new();
+                    static partial void RegisterGeneratedSystems();
+                    public static string[] Register() { RegisterGeneratedSystems(); return Root.Calls.ToArray(); }
+                }
+                public class RecordingRoot {
+                    public readonly System.Collections.Generic.List<string> Calls = new();
+                    public void Add(BaseSystem system) => Calls.Add(system.GetType().FullName);
+                    public void Add(BaseSystem system, float delay) => Calls.Add(system.GetType().FullName);
+                }
+            }
+            [EventListenerSystem]
+            [SystemRegister(SystemKind.Interval, 126)]
+            public class GoodListener : QuerySystem<War3Frame.Duration> { protected override void OnUpdate() {} }
+
+            [EventListenerSystem]
+            [SystemRegister(SystemKind.Immediate, 3)]
+            public class ImmediateListener : QuerySystem<War3Frame.Duration> { protected override void OnUpdate() {} }
+
+            [EventListenerSystem]
+            [SystemRegister(SystemKind.Interval, 132)]
+            public class LateListener : QuerySystem<War3Frame.Duration> { protected override void OnUpdate() {} }
+
+            [EventListenerSystem]
+            [SystemRegister(SystemKind.Interval, 20)]
+            public class TimedListener : QuerySystem<War3Frame.Duration>, ITimedSystem {
+                public float Interval => 0.05f;
+                protected override void OnUpdate() {}
+            }
+
+            [EventListenerSystem]
+            public class MissingRegisterListener : QuerySystem<War3Frame.Duration> { protected override void OnUpdate() {} }
+            """
+        };
+        var (_, result) = Generate(sources);
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("ImmediateListener") && d.GetMessage().Contains("SystemKind.Interval")),
+            "EventListenerSystem rejects Immediate systems");
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("LateListener") && d.GetMessage().Contains("132")),
+            "EventListenerSystem rejects order >= 132");
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("TimedListener") && d.GetMessage().Contains("ITimedSystem")),
+            "EventListenerSystem rejects custom ITimedSystem cadence");
+        Check.That(result.Diagnostics.Any(d => d.Id == "WFGEN003" && d.Location.IsInSource
+            && d.GetMessage().Contains("MissingRegisterListener") && d.GetMessage().Contains("SystemRegister")),
+            "EventListenerSystem without SystemRegister is diagnosed");
+
+        var generated = result.GeneratedTrees.Select(t => t.ToString())
+            .Single(t => t.Contains("RegisterGeneratedSystems"));
+        Check.That(generated.Contains("Root.Add(new global::GoodListener());"),
+            "valid default-cadence listener still registers");
+        Check.That(!generated.Contains("ImmediateListener") && !generated.Contains("LateListener")
+            && !generated.Contains("TimedListener") && !generated.Contains("MissingRegisterListener"),
+            "invalid listener systems are not registered");
     }
 
     /// <summary>AOT schema 清单：组件/标签/链接组件分类正确，消费者不得创建 schema。</summary>

@@ -1,0 +1,3 @@
+# 实施总结：事件监听系统默认节拍与生成器诊断（D4）
+
+`full` / `R2 Targeted`，2026-12-23 用户批准实施。新增仅用于编译期诊断的 `[EventListenerSystem]` 标记；`SystemGenerator` 对标记系统校验必须为 `SystemKind.Interval`、order < 132、不实现 `ITimedSystem` 且存在 `[SystemRegister]`，违规在声明位置报 `WFGEN003` 且不生成注册；现有 4 个事件监听系统（`KillRewardSystem`、`AbilityPassiveTriggerSystem`、`AbilityPassiveDeathSystem`、`TriggerSystem`）补标记。新增生成器回归 `event-listener-system-contract` 与运行时回归 `EVENT-listener-before-cleanup-same-tick`，全量 SDK 回归 **229/229** 通过（`generator` 16、`correctness` 107），`openspec validate define-event-listener-contract --strict` 通过；AGENTS 已补充契约说明。未启动 War3/WE，未创建 Git commit。

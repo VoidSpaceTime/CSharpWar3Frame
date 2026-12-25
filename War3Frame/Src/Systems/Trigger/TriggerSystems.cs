@@ -21,6 +21,7 @@ namespace War3Frame.Src.Systems;
 /// 事件实体由 EventCleanupSystem（132）清理，本系统不删除事件实体。
 /// </remarks>
 [SystemRegister(SystemKind.Interval, 131)]
+[EventListenerSystem]
 public class TriggerSystem : QuerySystem<TriggerEventMarker>
 {
     /// <summary>规则索引：eventTypeId → 规则实体列表（每 tick 重建，规则数小）。</summary>

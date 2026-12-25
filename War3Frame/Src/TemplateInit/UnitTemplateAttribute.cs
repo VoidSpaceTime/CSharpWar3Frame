@@ -44,7 +44,11 @@ public static partial class UnitTemplate
     /// </summary>
     public static void Register(string name, IUnitTemplate template)
     {
-        _templates[name] = template;
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(template);
+        if (_templates.ContainsKey(name))
+            throw new InvalidOperationException($"Unit template '{name}' 已注册，禁止覆盖");
+        _templates.Add(name, template);
     }
 
     /// <summary>

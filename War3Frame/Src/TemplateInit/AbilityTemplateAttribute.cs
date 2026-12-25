@@ -50,8 +50,10 @@ public static partial class AbilityTemplate
         ArgumentNullException.ThrowIfNull(template);
         if (name.StartsWith(InlineItemAbilityPrefix, StringComparison.Ordinal))
             throw new ArgumentException($"技能模板名称前缀 '{InlineItemAbilityPrefix}' 由框架保留", nameof(name));
+        if (_templates.ContainsKey(name))
+            throw new InvalidOperationException($"Ability template '{name}' 已注册，禁止覆盖");
 
-        _templates[name] = template;
+        _templates.Add(name, template);
     }
 
     /// <summary>
