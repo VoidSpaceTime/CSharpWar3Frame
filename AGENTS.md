@@ -231,6 +231,7 @@ XxxRequest / XxxCommand
 ### 系统 Order 契约
 
 - 事件监听系统 order 必须小于 132：`EventCleanupSystem`（order 132）是全仓事件清理边界，删除所有带 `TriggerEventMarker` 的事件实体；order ≥ 132 的监听系统在清理后读不到事件实体。
+- 事件监听系统必须标注 `[EventListenerSystem]`，注册为 `SystemKind.Interval`、order < 132，且不得实现 `ITimedSystem` 声明自定义间隔（使用 Root 默认节拍）；生成器会校验并在违规时拒绝注册。
 - 新增事件类型创建点必须挂 `TriggerEventMarker`，否则事件实体不会被清理，造成泄漏。
 
 ### 历史命名，新代码不要复制
@@ -281,6 +282,15 @@ Native 层（执行）   ← 消费 Dirty/Request，调用 War3 API，不承担�
 - 新代码按决策树选型，禁止默认全用 Compare-Sync 或全用 Request。
 - 已有代码迁移按领域分批（先 Effect，再 Player/Item），每批核对全部写入点后改造，不做机械全局替换。
 - 高频数值（血量/蓝量）保持 Compare-Sync，不为形式统一改成 Dirty。
+
+## Sync/Async 执行上下文契约
+
+- **Sync tick**：推进 `Root.Update`、同步入站消费（`SyncHelper.DispatchInbox`）与同步发送（`SyncFlushSystem`）；使用 `Game.TimeSpan`。同步系统可以自由写本地表现/UI 状态或调用异步入口（Sync → Async 自由）。
+- **Async tick**：独立本地计时器驱动，推进 `Game.AsyncTime`，只做 UI 输入派发（`UIInput.Pump`）和 UI 脏投影（`UIInput.ProjectAll`）；不推进 `Root.Update`。
+- **Async → Sync 只能走队列**：Async 回调中需要改变同步游戏状态时，只能通过 `UISyncBridge.Send` / `AsyncHelper.Send` / 同步请求队列提交意图，由下一次 Sync tick 统一消费。Async 上下文直接访问 `Game.Store` 或调用同步写 Helper 会被 `GameContext.RequireSync()` 拒绝。
+- **原生同步回调只入队**：`SyncHelper.OnSyncReceived` 只按 `||` 拆分并写入入站队列，不直接执行业务处理器或写 ECS。
+- UI/表现时间使用 `Game.AsyncTime`，不要读取同步 `Game.TimeSpan`；同步逻辑不要依赖本地 UI 状态做同步决策。
+- 当前为单 Store + 上下文守卫；Friflo 已捕获 `Entity`/`ref` 的绕过路径仍需后续 Analyzer 或 Local Store 评估。
 
 ## 原生句柄引用配对规则（检查提醒）
 

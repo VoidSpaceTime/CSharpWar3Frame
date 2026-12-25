@@ -5,7 +5,7 @@
 - **Change ID**：`framework-design-decisions`
 - **提案等级**：`architecture`（入口约定、主计时器归属、原生投影约定，跨 `War3Frame/`、`Projects/`、`FrameBuild/` 脚手架）
 - **复盘强度**：本变更只做方案对比，不实施；裁决后另开实施变更并单独定级
-- **状态**：`待用户裁决`
+- **状态**：`已裁决并归档`（D1/D2 已由既有变更解决；D3 已由 `fix-player-alliance-init` 实施；D4 已开 `define-event-listener-contract` spec 方案；D5 已开 `define-ui-tick-projection` spec 方案）
 - **日期**：2026-11-01
 - **目标一句话**：把 2026-11-01 审查中需要先定设计才能修的 5 个问题摆清楚，给出方案与推荐，由你逐项裁决。
 
