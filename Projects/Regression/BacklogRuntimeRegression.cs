@@ -9,6 +9,7 @@ using War3Frame.Src.Systems.Time;
 using War3Frame.Src.Systems.Unit;
 using War3Frame.Systems;
 using War3Frame.Systems.Native;
+using War3Frame.TemplateInit;
 
 namespace War3Frame.Regression;
 
@@ -31,6 +32,25 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "EFFECT-native-delete-list-cleared", EffectNativeDeleteListCleared));
         tests.Add(new(Group, "UI-frame-helper-no-priority", FrameHelperHasNoPriority));
         tests.Add(new(Group, "TRIGGER-builder-requires-event", TriggerBuilderRequiresEvent));
+        tests.Add(new(Group, "PLAYER-init-native-alliance-snapshot", PlayerInitNativeAllianceSnapshot));
+        tests.Add(new(Group, "EVENT-listener-before-cleanup-same-tick", EventListenerBeforeCleanup));
+        tests.Add(new(Group, "UI-tick-projection-without-input", UiTickProjectionWithoutInput));
+        tests.Add(new(Group, "UI-child-native-parent-uses-own-handle", UiChildNativeParent));
+        tests.Add(new(Group, "EXEC-async-context-and-async-tick", AsyncContextAndTick));
+        tests.Add(new(Group, "SYNC-inbound-queue-dispatch", SyncInboundQueueDispatch));
+        tests.Add(new(Group, "EXEC-async-boundary-guards", AsyncBoundaryGuards));
+        tests.Add(new(Group, "SYNC-inbound-order-with-ui-request", SyncInboundOrderWithUiRequest));
+        tests.Add(new(Group, "TEMPLATE-register-rejects-duplicates", TemplateRegisterRejectsDuplicates));
+        tests.Add(new(Group, "MOVE-native-order-override-cancels-ecs-move", NativeMoveOverrideCancelsEcsMove));
+        tests.Add(new(Group, "SYNC-ui-handler-exception-isolated", UiSyncHandlerExceptionIsolated));
+        tests.Add(new(Group, "EXEC-sync-entry-guards-in-async", SyncEntryGuardsInAsync));
+        tests.Add(new(Group, "SYNC-flush-rate-limit-persists", SyncFlushRateLimitPersists));
+        tests.Add(new(Group, "UI-input-batch-survives-destroy", UiInputBatchSurvivesDestroy));
+        tests.Add(new(Group, "UI-input-batch-survives-throw", UiInputBatchSurvivesThrow));
+        tests.Add(new(Group, "UI-resize-marks-all-contexts", UiResizeMarksAllContexts));
+        tests.Add(new(Group, "UI-input-event-time-preserved", UiInputEventTimePreserved));
+        tests.Add(new(Group, "SYNC-prefix-native-registration-deduped", SyncPrefixNativeRegistrationDeduped));
+        tests.Add(new(Group, "UI-visual-properties-deferred", UiVisualPropertiesDeferred));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -218,6 +238,769 @@ internal static class BacklogRuntimeRegression
 
         Check.That(validHost.Tags.Has<BuffExpired>() && !validHost.HasComponent<TimerTask>(),
             "valid timer still fires and completes");
+    }
+
+    /// <summary>无输入时主 tick 投影只处理脏节点；War3Init 主循环每 tick 调用投影。</summary>
+    private static void UiTickProjectionWithoutInput()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var context = new UIContext();
+        var kit = new UIKit(context);
+        try
+        {
+            kit.Add(new ProjectionPanel("p"));
+            kit.Build();
+            kit.Show("p");
+            var panel = kit.Get<ProjectionPanel>("p")!;
+            context.Root!.FlushLayout();
+            var resolves = context.LayoutResolveCount;
+
+            panel.Root.Position = new UIVec(0.4f, 0.4f);
+            UIInput.ProjectAll();
+            Check.That(context.LayoutResolveCount == resolves + 1,
+                "main tick projection resolves dirty UI without any input");
+            UIInput.ProjectAll();
+            Check.That(context.LayoutResolveCount == resolves + 1,
+                "clean projection does not resolve again");
+            Check.That(CompilationTest.Read("War3Frame/initialization/War3Init.cs").Contains("UIInput.ProjectAll();"),
+                "War3Init main tick calls UIInput.ProjectAll");
+        }
+        finally
+        {
+            kit.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>复合控件子 Frame 原生父节点使用自身 Handle，而不是外层 parent。</summary>
+    private static void UiChildNativeParent()
+    {
+        var previous = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        try
+        {
+            var button = new UIButton(777, "icon");
+            Check.That(button.Icon != null && button.Icon.ParentHandle == button.Handle,
+                "button icon uses button handle as native parent");
+
+            var slot = new UISlot(777, 0, 0.04f);
+            Check.That(slot.Icon.ParentHandle == slot.Handle && slot.CountText.ParentHandle == slot.Handle,
+                "slot children use slot handle as native parent");
+
+            var tooltip = new UITooltip(777);
+            Check.That(tooltip.Title.ParentHandle == tooltip.Handle
+                && tooltip.Description.ParentHandle == tooltip.Handle,
+                "tooltip texts use tooltip handle as native parent");
+        }
+        finally
+        {
+            UIRuntime.NativeReady = previous;
+        }
+    }
+
+    /// <summary>Async 上下文禁止直接进入 Sync；AsyncTick 推进 AsyncTime 并驱动 UI 投影。</summary>
+    private static void AsyncContextAndTick()
+    {
+        var previousAsync = Game.AsyncTime;
+        Game.AsyncTime = 0f;
+        try
+        {
+            using (GameContext.EnterAsync())
+            {
+                Check.That(GameContext.IsAsync && !GameContext.IsSync, "async scope marks current context");
+                var rejected = false;
+                try
+                {
+                    using var _ = GameContext.EnterSync();
+                }
+                catch (InvalidOperationException)
+                {
+                    rejected = true;
+                }
+                Check.That(rejected, "async context cannot enter sync directly");
+            }
+            Check.That(GameContext.Current == GameContextKind.Neutral, "scope exit restores previous context");
+
+            var first = GameContext.EnterAsync();
+            var stale = first;
+            first.Dispose();
+            using (var second = GameContext.EnterAsync())
+            {
+                var staleRejected = false;
+                try { stale.Dispose(); } catch (InvalidOperationException) { staleRejected = true; }
+                Check.That(staleRejected, "a stale scope copy cannot pop a later same-level scope");
+            }
+
+            UIInputQueue.Reset();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            var context = new UIContext();
+            var kit = new UIKit(context);
+            try
+            {
+                kit.Add(new ProjectionPanel("p"));
+                kit.Build();
+                kit.Show("p");
+                var panel = kit.Get<ProjectionPanel>("p")!;
+                context.Root!.FlushLayout();
+                var resolves = context.LayoutResolveCount;
+
+                panel.Root.Position = new UIVec(0.4f, 0.4f);
+                Game.AsyncTick(0.02f);
+                Check.Near(Game.AsyncTime, 0.02, "async tick advances AsyncTime");
+                Check.That(context.LayoutResolveCount == resolves + 1,
+                    "async tick projects dirty UI without input");
+                Game.AsyncTick(0.02f);
+                Check.That(context.LayoutResolveCount == resolves + 1,
+                    "clean async tick does not resolve again");
+            }
+            finally
+            {
+                kit.Destroy();
+                UIInput.ResetDispatch();
+                UIHitRegistry.Reset();
+                UIInputQueue.Reset();
+            }
+
+            var source = CompilationTest.Read("War3Frame/initialization/War3Init.cs");
+            var syncStart = source.IndexOf("internal static void SyncTick", StringComparison.Ordinal);
+            var asyncStart = source.IndexOf("internal static void AsyncTick", StringComparison.Ordinal);
+            Check.That(syncStart >= 0 && asyncStart > syncStart, "War3Init exposes sync and async tick methods");
+            Check.That(!source.Substring(syncStart, asyncStart - syncStart).Contains("UIInput."),
+                "sync tick does not touch UI input or projection");
+            Check.That(source.Substring(asyncStart).Contains("UIInput.Pump(AsyncTime)")
+                && source.Substring(asyncStart).Contains("UIInput.ProjectAll()"),
+                "async tick drives UI input and projection with AsyncTime");
+            Check.That(source.Contains("StartTimers(TICK_RATE, SyncTick, ASYNC_TICK_RATE, AsyncTick)"),
+                "War3Init starts sync and async timers as a pair");
+        }
+        finally
+        {
+            Game.AsyncTime = previousAsync;
+        }
+    }
+
+    /// <summary>Async 上下文拒绝同步 Store/写 Helper；允许同步消息入队，Sync 上下文不受限。</summary>
+    private static void AsyncBoundaryGuards()
+    {
+        SyncHelper.ResetForTests();
+        UISyncBridge.Reset();
+        try
+        {
+            using (GameContext.EnterAsync())
+            {
+                var storeRejected = false;
+                try { _ = Game.Store; } catch (InvalidOperationException) { storeRejected = true; }
+                Check.That(storeRejected, "Async context cannot access Game.Store");
+
+                var killRejected = false;
+                try { UnitHelper.KillUnit(default); } catch (InvalidOperationException) { killRejected = true; }
+                Check.That(killRejected, "Async context cannot call UnitHelper mutators");
+
+                var itemRejected = false;
+                try { ItemHelper.RequestDestroy(default); } catch (InvalidOperationException) { itemRejected = true; }
+                Check.That(itemRejected, "Async context cannot call ItemHelper mutators");
+
+                var playerRejected = false;
+                try { PlayerHelper.SetName(ref UnsafePlayer, "x"); } catch (InvalidOperationException) { playerRejected = true; }
+                Check.That(playerRejected, "Async context cannot call PlayerHelper setters");
+
+                UISyncBridge.Send("guard:ui", "payload");
+                AsyncHelper.Send("guard:async", "payload");
+                Check.That(SyncHelper.PendingCount("guard:async") == 1, "Async may enqueue sync messages");
+            }
+
+            using (GameContext.EnterSync())
+            {
+                var store = Game.Store;
+                Check.That(store != null, "Sync context may access Game.Store");
+                var killSafe = UnitHelper.KillUnit(default);
+                Check.That(!killSafe, "Sync context may call sync helpers");
+            }
+        }
+        finally
+        {
+            SyncHelper.ResetForTests();
+            UISyncBridge.Reset();
+        }
+    }
+
+    private static PlayerNative UnsafePlayer;
+
+    /// <summary>Async 不能直接调用 Root/SyncHelper/UISyncBridge 的同步入口；War3Init 先校验再置位。</summary>
+    private static void SyncEntryGuardsInAsync()
+    {
+        var store = new EntityStore();
+        var root = new TimedSystemRoot(store);
+        using (GameContext.EnterAsync())
+        {
+            var rootRejected = false;
+            try { _ = Game.Root; } catch (InvalidOperationException) { rootRejected = true; }
+            Check.That(rootRejected, "Async cannot access Game.Root");
+
+            var updateRejected = false;
+            try { root.Update(new UpdateTick(.01f, .01f)); } catch (InvalidOperationException) { updateRejected = true; }
+            Check.That(updateRejected, "Async cannot call TimedSystemRoot.Update");
+
+            var dispatchRejected = false;
+            try { SyncHelper.Dispatch("guard:dispatch", "x", null); } catch (InvalidOperationException) { dispatchRejected = true; }
+            Check.That(dispatchRejected, "Async cannot call SyncHelper.Dispatch");
+
+            var storeRejected = false;
+            try { _ = SyncHelper.Store; } catch (InvalidOperationException) { storeRejected = true; }
+            Check.That(storeRejected, "Async cannot access SyncHelper.Store");
+
+            var decodeRejected = false;
+            try { SyncHelper.TryDecodeEntity("e1:1:0", out _); } catch (InvalidOperationException) { decodeRejected = true; }
+            Check.That(decodeRejected, "Async cannot decode sync entity tokens");
+
+            var flushRejected = false;
+            try { UISyncBridge.Flush(store); } catch (InvalidOperationException) { flushRejected = true; }
+            Check.That(flushRejected, "Async cannot flush UI sync requests into Store");
+        }
+
+        var source = CompilationTest.Read("War3Frame/initialization/War3Init.cs");
+        Check.That(source.IndexOf("GameContext.RequireSync();", StringComparison.Ordinal)
+            < source.IndexOf("_war3Initialized = true;", StringComparison.Ordinal),
+            "War3Init rejects Async before setting initialized flag");
+        Check.That(source.Contains("_war3Initialized = false;"), "War3Init rolls back initialized flag on failure");
+    }
+
+    /// <summary>发送限流在队列清空后仍保留时间戳；SyncFlushSystem 每个 Sync tick 执行。</summary>
+    private static void SyncFlushRateLimitPersists()
+    {
+        SyncHelper.ResetForTests();
+        try
+        {
+            var sent = new List<string>();
+            SyncHelper.SetTransportForTests((prefix, payload) => sent.Add(prefix + ":" + payload));
+            AsyncHelper.Send("sync:limit", "a");
+            SyncHelper.FlushDue(0f);
+            Check.That(sent.Count == 1, "first message sends immediately");
+
+            AsyncHelper.Send("sync:limit", "b");
+            SyncHelper.FlushDue(0.04f);
+            Check.That(sent.Count == 1, "empty-queue interval is not bypassed by immediate re-enqueue");
+            SyncHelper.FlushDue(0.08f);
+            Check.That(sent.Count == 2, "message sends after 0.07s interval");
+        }
+        finally
+        {
+            SyncHelper.ResetForTests();
+        }
+
+        var attr = typeof(SyncFlushSystem).GetCustomAttribute<SystemRegisterAttribute>();
+        Check.That(attr is { SystemKind: SystemKind.Immediate, Order: 250 },
+            "SyncFlushSystem runs every Sync tick via Immediate order 250");
+    }
+
+    /// <summary>Pressed 销毁当前根后，同批后续输入不能访问已销毁/空根。</summary>
+    private static void UiInputBatchSurvivesDestroy()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        panel.Size = new UIVec(0.4f, 0.4f);
+        panel.Position = new UIVec(0.5f, 0.5f);
+        var button = new UIButton(0);
+        button.Size = new UIVec(0.2f, 0.2f);
+        button.Position = new UIVec(0.5f, 0.5f);
+        panel.AddChild(button);
+        panel.FlushLayout();
+        UIInput.Root = panel;
+        var fixtureHit = UILayout.Hit(panel, 0.5f, 0.5f, null);
+        Check.That(fixtureHit.Winner == button, "fixture button wins hit");
+        var pressed = 0;
+        button.Pressed += _ => { pressed++; panel.Destroy(); };
+
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftDown, 0.5f, 0.5f, 0));
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftUp, 0.5f, 0.5f, 0));
+        var threw = false;
+        try { UIInput.Pump(0.1f); } catch { threw = true; }
+        Check.That(!threw, "destroying root during callback does not throw on remaining batch inputs");
+        Check.That(pressed == 1, "pressed callback ran once");
+        Check.That(panel.IsDestroyed && button.IsDestroyed, "root and child are destroyed");
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+    }
+
+    /// <summary>单个 Pressed 回调抛异常时后续松开仍被处理，捕获正常清理。</summary>
+    private static void UiInputBatchSurvivesThrow()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        panel.Size = new UIVec(0.4f, 0.4f);
+        panel.Position = new UIVec(0.5f, 0.5f);
+        var button = new UIButton(0);
+        button.Size = new UIVec(0.2f, 0.2f);
+        button.Position = new UIVec(0.5f, 0.5f);
+        panel.AddChild(button);
+        panel.FlushLayout();
+        UIInput.Root = panel;
+        var released = 0;
+        button.Pressed += _ => throw new InvalidOperationException("ui callback failure");
+        button.Released += _ => released++;
+
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftDown, 0.5f, 0.5f, 0));
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftUp, 0.5f, 0.5f, 0));
+        var threw = false;
+        try { UIInput.Pump(0.1f); } catch { threw = true; }
+        Check.That(!threw, "UI callback exception is caught in Async tick");
+        Check.That(released == 1, "remaining release event is still dispatched");
+        Check.That(UIInput.Capture == null, "capture is cleared after release");
+        panel.Destroy();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+    }
+
+    /// <summary>Resize 标记所有活动 UIContext 的根，而非只标记默认根。</summary>
+    private static void UiResizeMarksAllContexts()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var contextA = new UIContext();
+        var contextB = new UIContext();
+        var kitA = new UIKit(contextA);
+        var kitB = new UIKit(contextB);
+        try
+        {
+            kitA.Add(new ProjectionPanel("a"));
+            kitB.Add(new ProjectionPanel("b"));
+            kitA.Build();
+            kitB.Build();
+            kitA.Show("a");
+            kitB.Show("b");
+            contextA.Root!.FlushLayout();
+            contextB.Root!.FlushLayout();
+            var resolvesA = contextA.LayoutResolveCount;
+            var resolvesB = contextB.LayoutResolveCount;
+
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, 0));
+            UIInput.ProjectAll();
+            Check.That(contextA.LayoutResolveCount == resolvesA + 1
+                && contextB.LayoutResolveCount == resolvesB + 1,
+                "resize marks and resolves every active context root");
+            Check.That(!UIInputQueue.ResizeDirty, "resize flag is consumed");
+        }
+        finally
+        {
+            kitA.Destroy();
+            kitB.Destroy();
+            UIInput.ResetDispatch();
+            UIHitRegistry.Reset();
+            UIInputQueue.Reset();
+        }
+    }
+
+    /// <summary>双击判定使用输入自身时间，跨 0.3s 的积压点击不误判。</summary>
+    private static void UiInputEventTimePreserved()
+    {
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        panel.Size = new UIVec(0.4f, 0.4f);
+        panel.Position = new UIVec(0.5f, 0.5f);
+        var button = new UIButton(0);
+        button.Size = new UIVec(0.2f, 0.2f);
+        button.Position = new UIVec(0.5f, 0.5f);
+        panel.AddChild(button);
+        panel.FlushLayout();
+        UIInput.Root = panel;
+        var doubles = 0;
+        button.DoublePressed += _ => doubles++;
+
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftDown, 0.5f, 0.5f, 0, time: 0.1f));
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftUp, 0.5f, 0.5f, 0, time: 0.1f));
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftDown, 0.5f, 0.5f, 0, time: 0.5f));
+        UIInputQueue.Enqueue(new UIRawInput(UIRawKind.LeftUp, 0.5f, 0.5f, 0, time: 0.5f));
+        UIInput.Pump(0.6f);
+        Check.That(doubles == 0, "clicks separated by more than 0.3s in one batch are not double clicks");
+        panel.Destroy();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+    }
+
+    /// <summary>同步前缀处理器可重复注册/注销后重注册；原生订阅单独记录且只调用一次。</summary>
+    private static void SyncPrefixNativeRegistrationDeduped()
+    {
+        var source = CompilationTest.Read("War3Frame/Src/Core/Sync/SyncHelper.cs");
+        Check.That(source.Contains("private static bool TryRegisterNativePrefix(string prefix)"),
+            "native prefix registration has a single helper");
+        Check.That(source.Contains("if (!_nativeRegistered.Add(prefix))")
+            && source.Contains("HasNativeSyncRegistration && _nativeRegistered.Contains(prefix)"),
+            "native subscription state is tracked separately from handler registration");
+
+        SyncHelper.ResetForTests();
+        try
+        {
+            var received = new List<string>();
+            SyncHelper.Register("dedup:p", (_, data) => received.Add("a:" + data));
+            SyncHelper.Register("dedup:p", (_, data) => received.Add("b:" + data));
+            SyncHelper.Unregister("dedup:p");
+            SyncHelper.Register("dedup:p", (_, data) => received.Add("c:" + data));
+            SyncHelper.Dispatch("dedup:p", "x", null);
+            Check.That(received.SequenceEqual(new[] { "c:x" }),
+                "re-registering a prefix replaces the handler once without duplicate dispatch");
+            Check.That(!SyncHelper.IsNativePrefixRegistered("dedup:p"),
+                "non-native test environment does not record native prefix registration");
+        }
+        finally
+        {
+            SyncHelper.Unregister("dedup:p");
+            SyncHelper.ResetForTests();
+        }
+    }
+
+    /// <summary>Alpha/Text 只写 ECS 状态并排队，等下一次布局/投影再调用原生。</summary>
+    private static void UiVisualPropertiesDeferred()
+    {
+        var source = CompilationTest.Read("War3Frame/Src/Core/UI/UIComponent.cs");
+        Check.That(!source.Contains("FrameHelper.SetAlpha(Handle, value)"),
+            "Alpha setter does not call native immediately");
+        Check.That(!source.Contains("FrameHelper.SetText(Handle, value)"),
+            "Text setter does not call native immediately");
+        Check.That(source.Contains("_projectedAlpha") && source.Contains("_projectedText")
+            && source.Contains("internal override void ProjectVisual()"),
+            "visual properties compare against projected state during projection");
+
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        var text = new UIText(0, "a");
+        var area = new UITextArea(0, "b");
+        panel.AddChild(text);
+        panel.AddChild(area);
+        panel.FlushLayout();
+        Check.That(!UIContext.Default.LayoutDirty, "layout clean after initial flush");
+
+        text.Text = "changed";
+        Check.That(UIContext.Default.LayoutDirty, "UIText.Text queues deferred projection");
+        panel.FlushLayout();
+        area.Text = "changed";
+        Check.That(UIContext.Default.LayoutDirty, "UITextArea.Text queues deferred projection");
+        panel.FlushLayout();
+        text.Alpha = 100;
+        Check.That(UIContext.Default.LayoutDirty, "Alpha queues deferred projection");
+        panel.FlushLayout();
+
+        panel.Destroy();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        UIInputQueue.Reset();
+    }
+
+    /// <summary>UI 同步处理器异常不穿透 Root.Update，请求仍删除且后续请求继续处理。</summary>
+    private static void UiSyncHandlerExceptionIsolated()
+    {
+        UISyncBridge.Reset();
+        try
+        {
+            var calls = new List<string>();
+            UISyncBridge.Consume("ui:throw", data =>
+            {
+                calls.Add(data);
+                if (data == "bad")
+                    throw new InvalidOperationException("remote payload failure");
+            });
+
+            var store = new EntityStore();
+            var root = new SystemRoot(store);
+            root.Add(new UISyncResolveSystem());
+            var bad = store.CreateEntity(new UISyncRequest { Prefix = "ui:throw", Data = "bad" });
+            var good = store.CreateEntity(new UISyncRequest { Prefix = "ui:throw", Data = "good" });
+
+            var threw = false;
+            try { root.Update(new UpdateTick(.01f, .01f)); }
+            catch (InvalidOperationException) { threw = true; }
+
+            Check.That(!threw, "UI sync handler exception does not escape Root.Update");
+            Check.That(calls.SequenceEqual(new[] { "bad", "good" }), "subsequent UI request is still dispatched");
+            Check.That(bad.IsNull && good.IsNull, "both UI requests are deleted");
+        }
+        finally
+        {
+            UISyncBridge.Reset();
+        }
+    }
+
+    /// <summary>原生命令被外部覆盖后结束 ECS 移动；仍为 move 时保持。</summary>
+    private static void NativeMoveOverrideCancelsEcsMove()
+    {
+        var store = new EntityStore();
+        var overridden = Caster(store);
+        overridden.AddComponent(new UnitNative { orderSynced = true, isMoveOrder = false });
+        overridden.AddComponent(new MoveCommand
+        {
+            targetX = 1000f, targetY = 0f, arrivalDistance = 10f,
+            orderType = MoveOrderType.Move, commandToken = 7, issued = true
+        });
+        overridden.AddComponent(new MoveExecutionState { commandToken = 7, hasStarted = true });
+        overridden.AddTag<MovingTag>();
+
+        var stillMoving = Caster(store, 0, 100);
+        stillMoving.AddComponent(new UnitNative { orderSynced = true, isMoveOrder = true });
+        stillMoving.AddComponent(new MoveCommand
+        {
+            targetX = 1000f, targetY = 100f, arrivalDistance = 10f,
+            orderType = MoveOrderType.Move, commandToken = 8, issued = true
+        });
+        stillMoving.AddComponent(new MoveExecutionState { commandToken = 8, hasStarted = true });
+        stillMoving.AddTag<MovingTag>();
+
+        var root = new SystemRoot(store);
+        root.Add(new MoveSystem());
+        root.Update(new UpdateTick(.1f, .1f));
+
+        Check.That(!overridden.HasComponent<MoveCommand>() && !overridden.HasComponent<MoveExecutionState>()
+            && !overridden.Tags.Has<MovingTag>(), "native override clears ECS move state");
+        Check.That(overridden.TryGetComponent<MoveOutcome>(out var outcome)
+            && outcome.commandToken == 7 && outcome.outcome == MoveOutcomeType.Overridden,
+            "native override emits Overridden outcome with original token");
+
+        Check.That(stillMoving.HasComponent<MoveCommand>() && stillMoving.HasComponent<MoveExecutionState>()
+            && stillMoving.Tags.Has<MovingTag>(), "still moving native order keeps ECS move state");
+        Check.That(!stillMoving.HasComponent<MoveOutcome>(), "still moving produces no outcome");
+    }
+
+    /// <summary>模板注册表拒绝重复名称和空白名称，且不覆盖已有模板。</summary>
+    private static void TemplateRegisterRejectsDuplicates()
+    {
+        const string unitName = "regression:dup-unit";
+        UnitTemplate.Register(unitName, new DummyUnitTemplate());
+        var unitDuplicate = false;
+        try { UnitTemplate.Register(unitName, new DummyUnitTemplate()); }
+        catch (InvalidOperationException) { unitDuplicate = true; }
+        Check.That(unitDuplicate, "unit duplicate registration is rejected");
+        Check.That(UnitTemplate.HasTemplate(unitName), "unit first template remains registered");
+
+        const string itemName = "regression:dup-item";
+        var firstItem = new DummyItemTemplate();
+        ItemTemplate.Register(itemName, firstItem);
+        var itemDuplicate = false;
+        try { ItemTemplate.Register(itemName, new DummyItemTemplate()); }
+        catch (InvalidOperationException) { itemDuplicate = true; }
+        Check.That(itemDuplicate, "item duplicate registration is rejected");
+        Check.That(ReferenceEquals(ItemTemplate.Get(itemName), firstItem), "item first template is preserved");
+
+        const string abilityName = "regression:dup-ability";
+        var firstAbility = new DummyAbilityTemplate();
+        AbilityTemplate.Register(abilityName, firstAbility);
+        var abilityDuplicate = false;
+        try { AbilityTemplate.Register(abilityName, new DummyAbilityTemplate()); }
+        catch (InvalidOperationException) { abilityDuplicate = true; }
+        Check.That(abilityDuplicate, "ability duplicate registration is rejected");
+        Check.That(ReferenceEquals(AbilityTemplate.Get(abilityName), firstAbility), "ability first template is preserved");
+
+        var whitespaceRejected = 0;
+        try { UnitTemplate.Register(" ", new DummyUnitTemplate()); } catch (ArgumentException) { whitespaceRejected++; }
+        try { ItemTemplate.Register(" ", new DummyItemTemplate()); } catch (ArgumentException) { whitespaceRejected++; }
+        try { AbilityTemplate.Register(" ", new DummyAbilityTemplate()); } catch (ArgumentException) { whitespaceRejected++; }
+        Check.That(whitespaceRejected == 3, "blank template names are rejected");
+    }
+
+    private sealed class DummyUnitTemplate : IUnitTemplate
+    {
+        public void Configure(Entity entity) { }
+    }
+
+    private sealed class DummyItemTemplate : IItemTemplate
+    {
+        public void Configure(Entity entity) { }
+    }
+
+    private sealed class DummyAbilityTemplate : IAbilityTemplate
+    {
+        public void Configure(Entity entity, int level) { }
+    }
+
+    /// <summary>同步 tick 内入站同步消息先分发，再 Flush UI 请求并在同一 Root 更新中消费。</summary>
+    private static void SyncInboundOrderWithUiRequest()
+    {
+        SyncHelper.ResetForTests();
+        UISyncBridge.Reset();
+        try
+        {
+            var order = new List<string>();
+            UISyncBridge.Consume("order:ui", data => order.Add("ui:" + data));
+            Check.That(UISyncBridge.BindConsumerForTests("order:ui"),
+                "UI prefix can bind to SyncHelper inbound chain");
+
+            var store = new EntityStore();
+            var root = new SystemRoot(store);
+            root.Add(new UISyncResolveSystem());
+
+            SyncHelper.EnqueuePayload("order:ui", "a||b", null);
+            SyncHelper.DispatchInbox();
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+
+            Check.That(order.SequenceEqual(new[] { "ui:a", "ui:b" }),
+                "UI sync messages dispatch into UISyncRequest and resolve in the same tick");
+            Check.That(store.Query<UISyncRequest>().Count == 0, "UI requests are consumed and deleted");
+        }
+        finally
+        {
+            SyncHelper.Unregister("order:sync");
+            SyncHelper.ResetForTests();
+            UISyncBridge.Reset();
+        }
+    }
+
+    /// <summary>原生同步回调只入队；Sync tick 按序分发并隔离单条异常。</summary>
+    private static void SyncInboundQueueDispatch()
+    {
+        SyncHelper.ResetForTests();
+        var received = new List<string>();
+        SyncHelper.Register("sync:in", (_, data) =>
+        {
+            received.Add(data);
+            if (data == "bad")
+                throw new InvalidOperationException("handler failure");
+        });
+        try
+        {
+            SyncHelper.EnqueuePayload("sync:in", "a||bad||b||", null);
+            Check.That(received.Count == 0, "native callback enqueue does not dispatch immediately");
+            Check.That(SyncHelper.InboundCount == 3, "non-empty batch messages are queued");
+
+            SyncHelper.DispatchInbox();
+            Check.That(received.SequenceEqual(new[] { "a", "bad", "b" }),
+                "sync tick dispatches inbound messages in order and isolates exceptions");
+            Check.That(SyncHelper.InboundCount == 0, "inbound queue is drained");
+
+            for (var i = 0; i < SyncHelper.MaxInboundMessages + 2; i++)
+                SyncHelper.EnqueuePayload("sync:in", "m" + i, null);
+            Check.That(SyncHelper.InboundCount == SyncHelper.MaxInboundMessages,
+                "inbound queue is capped and drops oldest messages");
+            SyncHelper.ResetForTests();
+
+            var source = CompilationTest.Read("War3Frame/Src/Core/Sync/SyncHelper.cs");
+            Check.That(source.Contains("EnqueuePayload(prefix, data, player)")
+                && !source.Contains("DispatchPayload(prefix, data, player)"),
+                "OnSyncReceived only enqueues inbound messages");
+            Check.That(CompilationTest.Read("War3Frame/initialization/War3Init.cs")
+                .Contains("SyncHelper.DispatchInbox();"),
+                "SyncTick drains the inbound queue");
+        }
+        finally
+        {
+            SyncHelper.Unregister("sync:in");
+            SyncHelper.ResetForTests();
+        }
+    }
+
+    private sealed class ProjectionPanel : UIPanel
+    {
+        public ProjectionPanel(string name) : base(name)
+        {
+        }
+
+        protected override void OnCreate(int parentFrame)
+        {
+            Root = new UIFrame(parentFrame);
+            var button = new UIButton(Root.Handle);
+            button.Size = new UIVec(0.1f, 0.1f);
+            Root.AddChild(button);
+        }
+
+        public override void Refresh()
+        {
+        }
+    }
+
+    /// <summary>事件监听系统与 EventCleanupSystem 同节拍时先监听、再清理。</summary>
+    private static void EventListenerBeforeCleanup()
+    {
+        var store = new EntityStore();
+        var root = new TimedSystemRoot(store);
+        root.Add(new TriggerSystem());
+        root.Add(new EventCleanupSystem());
+
+        var source = store.CreateEntity();
+        var target = store.CreateEntity();
+        var fired = 0;
+        var actionId = TriggerActionRegistry.Register((_, _) => fired++);
+        TriggerHelper.Register(store, b => b.OnEvent<DamageEvent>()
+            .Then(new TriggerAction { actionId = actionId }));
+
+        var evt = store.CreateEntity(
+            new DamageEvent { source = source, target = target, finalDamage = 1f },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = source,
+                target = target
+            });
+        root.Update(new UpdateTick(.04f, .04f));
+
+        Check.That(fired == 1, "event listener observes the event before cleanup");
+        Check.That(evt.IsNull, "EventCleanupSystem removes the event in the same tick");
+    }
+
+    /// <summary>原生联盟标志映射与初始化快照写入 ECS，且不产生 dirty。</summary>
+    private static void PlayerInitNativeAllianceSnapshot()
+    {
+        Check.That(PlayerAllianceState.FromNativeFlags(false, false, false, false, false, false, false) == 0,
+            "native enemy maps to zero bits");
+        Check.That(PlayerAllianceState.FromNativeFlags(true, false, false, false, false, false, false)
+            == PlayerAllianceState.AllianceBitNeutral, "passive-only maps to neutral");
+        Check.That(PlayerAllianceState.FromNativeFlags(true, false, false, true, true, true, true)
+            == (PlayerAllianceState.AllianceBitBasic | PlayerAllianceState.AllianceBitVision
+                | PlayerAllianceState.AllianceBitControl | PlayerAllianceState.AllianceBitFullControl),
+            "ally flags map to basic and shared flags");
+
+        var store = new EntityStore();
+        var players = new PlayerNative[3];
+        for (var i = 0; i < players.Length; i++)
+        {
+            var entity = store.CreateEntity();
+            players[i] = new PlayerNative { index = i, getentity = entity };
+            entity.AddComponent(players[i]);
+        }
+
+        var snapshot = new byte[3][];
+        snapshot[0] =
+        [
+            PlayerAllianceState.AllianceBitBasic,
+            PlayerAllianceState.AllianceBitBasic | PlayerAllianceState.AllianceBitVision,
+            PlayerAllianceState.AllianceBitNeutral
+        ];
+        snapshot[1] =
+        [
+            PlayerAllianceState.AllianceBitBasic | PlayerAllianceState.AllianceBitVision,
+            PlayerAllianceState.AllianceBitBasic,
+            0
+        ];
+        snapshot[2] =
+        [
+            PlayerAllianceState.AllianceBitNeutral,
+            0,
+            PlayerAllianceState.AllianceBitBasic
+        ];
+
+        PlayerHelper.InitializePlayers(ref players, snapshot);
+        Check.That(PlayerHelper.GetRelation(players[0], players[1]) == PlayerTeamState.Allie,
+            "snapshot ally pair is preserved");
+        Check.That(PlayerHelper.GetRelation(players[0], players[2]) == PlayerTeamState.Neutral,
+            "snapshot neutral pair is preserved");
+        Check.That(PlayerHelper.GetRelation(players[1], players[2]) == PlayerTeamState.Enemy,
+            "snapshot enemy pair is preserved");
+
+        var state = players[0].getentity.GetComponent<PlayerAllianceState>();
+        Check.That((state.bits[1] & PlayerAllianceState.AllianceBitVision) != 0,
+            "snapshot copies shared vision bit");
+        Check.That(state.dirty.All(value => value == 0), "snapshot initialization leaves dirty flags clear");
+        Check.That(!players[0].getentity.HasComponent<PlayerDirty>(), "snapshot initialization adds no dirty component");
     }
 
     /// <summary>EffectNativeSystem 每轮清空删除列表，不保留历史实体引用。</summary>

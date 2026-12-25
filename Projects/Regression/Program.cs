@@ -67,6 +67,7 @@ internal static class Program
         RuntimeCorrectnessRegression.Register(tests);
         BacklogRuntimeRegression.Register(tests);
         TextMdlRegression.Register(tests);
+        FrameEventRegression.Register(tests);
         HandleRefFastcallRegression.Register(tests);
         StartupRegression.Register(tests);
     }
