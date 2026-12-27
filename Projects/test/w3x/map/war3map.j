@@ -38,10 +38,17 @@ function InitCustomPlayerSlots takes nothing returns nothing
     call SetPlayerRacePreference(Player(0), RACE_PREF_HUMAN)
     call SetPlayerRaceSelectable(Player(0), true)
     call SetPlayerController(Player(0), MAP_CONTROL_USER)
+    // Player 1
+    call SetPlayerStartLocation(Player(1), 1)
+    call SetPlayerColor(Player(1), ConvertPlayerColor(1))
+    call SetPlayerRacePreference(Player(1), RACE_PREF_HUMAN)
+    call SetPlayerRaceSelectable(Player(1), true)
+    call SetPlayerController(Player(1), MAP_CONTROL_USER)
 endfunction
 function InitCustomTeams takes nothing returns nothing
     // Force: TRIGSTR_002
     call SetPlayerTeam(Player(0), 0)
+    call SetPlayerTeam(Player(1), 0)
 endfunction
 //***************************************************************************
 //*
@@ -68,15 +75,17 @@ endfunction
 //*
 //***************************************************************************
 function config takes nothing returns nothing
-    call SetMapName("XLik World")
+    call SetMapName("War3Frame Test")
     call SetMapDescription("没有说明")
-    call SetPlayers(1)
+    call SetPlayers(2)
     call SetTeams(1)
     call SetGamePlacement(MAP_PLACEMENT_USE_MAP_SETTINGS)
     call DefineStartLocation(0, 0.0, 0.0)
+    call DefineStartLocation(1, 256.0, 0.0)
     // Player setup
     call InitCustomPlayerSlots()
     call SetPlayerSlotAvailable(Player(0), MAP_CONTROL_USER)
+    call SetPlayerSlotAvailable(Player(1), MAP_CONTROL_USER)
     call InitGenericPlayerSlots()
 endfunction
 

@@ -66,6 +66,7 @@ public static partial class Bootstrap
         DamagePipelineValidationScenario.Initialize(JassApi.Player(0));
         CastValidationScenario.Initialize(JassApi.Player(0));
         SkillPointUpgradeScenario.Initialize(JassApi.Player(0));
+        MultiplayerProbeScenario.Register(JassApi.Player(0));
 
         // 场景更新挂到框架每 tick 扩展点；主计时器由 War3Init 统一启动，入口不再自建计时器。
         Game.Tick += _ => ItemCompanionAbilityValidationScenario.Update();
@@ -74,6 +75,7 @@ public static partial class Bootstrap
 
         Game.War3Init();
         Console.WriteLine($"UI sync activate: {UISyncBridge.IsPrefixRegistered("wft")}");
+        MultiplayerProbeScenario.AttachRoot();
 
         var func = War3.GetNativeFunction("CreateTimer");
         var p0 = JassApi.Player(0);
