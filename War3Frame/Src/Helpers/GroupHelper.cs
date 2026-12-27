@@ -177,13 +177,8 @@ public static class GroupHelper
         TargetFilter filter, string? customFilterId,
         int maxTargets)
     {
-        // 无筛选且无限制：raw 已是本次查询独占的列表，直接返回。
-        if (filter == TargetFilter.None && string.IsNullOrEmpty(customFilterId) && maxTargets <= 0)
-        {
-            return raw;
-        }
-
-        // 原地压缩：count 之前保存通过筛选的目标，顺序与遍历顺序一致。
+        // 原地压缩：count 之前保存通过筛选的目标，顺序与遍历顺序一致；
+        // 默认查询也必须走同一施法者规则（无快速返回路径）。
         var count = 0;
         for (var i = 0; i < raw.Count; i++)
         {

@@ -406,7 +406,10 @@ internal static class DomainRegression
         root.Add(new SpatialGridSystem());
         root.Update(new UpdateTick(.04f, .04f));
         var found = GroupHelper.FindInCircle(source, 0, 0, 20);
-        Check.That(found.Count == 2 && found.Contains(near), "registered index supplies real range search");
+        Check.That(found.Count == 1 && found.Contains(near) && !found.Contains(source),
+            "registered index supplies real range search and excludes caster by default");
+        var withSelf = GroupHelper.FindInCircle(source, 0, 0, 20, TargetFilter.Self);
+        Check.That(withSelf.Count == 1 && withSelf.Contains(source), "TargetFilter.Self includes the caster");
         GroupHelper.Grid.Clear();
     }
 }

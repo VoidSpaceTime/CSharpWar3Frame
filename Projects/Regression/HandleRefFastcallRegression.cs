@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using War3FrameBuild.Execution;
@@ -17,10 +18,14 @@ internal static partial class HandleRefFastcallRegression
     internal static void Register(List<RegressionCase> tests)
     {
         tests.Add(new("runtime", "handle-ref-fastcall-x86", X86));
+        tests.Add(new("runtime", "handle-ref-fastcall-x86-notiered", X86NoTiering));
         tests.Add(new("runtime", "handle-ref-non-x86-rejected", NonX86));
     }
 
     private static Task X86() => RunChild(X86Dotnet(), " X86");
+
+    private static Task X86NoTiering() => RunChild(X86Dotnet(), " X86",
+        new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" }, "tiered=0");
 
     private static Task NonX86() => RunChild(BuildRegression.Dotnet, "");
 
@@ -34,12 +39,16 @@ internal static partial class HandleRefFastcallRegression
         return host;
     }
 
-    private static async Task RunChild(string dotnet, string expectedSuffix)
+    private static async Task RunChild(string dotnet, string expectedSuffix,
+        IReadOnlyDictionary<string, string>? environment = null, string? expectedText = null)
     {
         var self = typeof(HandleRefFastcallRegression).Assembly.Location;
-        var result = await new ProcessRunner().RunAsync(new ProcessRequest(dotnet, [self, "--child", "handle-ref"], Timeout: TimeSpan.FromMinutes(2)));
+        var result = await new ProcessRunner().RunAsync(new ProcessRequest(
+            dotnet, [self, "--child", "handle-ref"], Timeout: TimeSpan.FromMinutes(2), Environment: environment));
         Check.That(result.ExitCode == 0 && result.Output.Contains(ChildPass + expectedSuffix),
             $"handle-ref child exit={result.ExitCode}: {result.Output}{result.Error}");
+        if (expectedText != null)
+            Check.That(result.Output.Contains(expectedText), $"handle-ref child output missing {expectedText}: {result.Output}");
     }
 
     /// <summary>子进程入口：x86 走真实调用路径校验 ABI，其他架构校验拒绝执行。</summary>
@@ -49,7 +58,8 @@ internal static partial class HandleRefFastcallRegression
         {
             if (RuntimeInformation.ProcessArchitecture == Architecture.X86) VerifyX86();
             else VerifyRejected();
-            Console.WriteLine($"{ChildPass} {RuntimeInformation.ProcessArchitecture}");
+            var tiered = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "default";
+            Console.WriteLine($"{ChildPass} {RuntimeInformation.ProcessArchitecture} tiered={tiered}");
             return 0;
         }
         catch (Exception exception)

@@ -13,7 +13,8 @@ internal enum ProcessCleanupScope
 /// <summary>指定子进程、参数及等待与清理策略。</summary>
 internal sealed record ProcessRequest(string FileName, IReadOnlyList<string> Arguments,
     string? WorkingDirectory = null, TimeSpan? Timeout = null,
-    ProcessCleanupScope CleanupScope = ProcessCleanupScope.ProcessTree);
+    ProcessCleanupScope CleanupScope = ProcessCleanupScope.ProcessTree,
+    IReadOnlyDictionary<string, string>? Environment = null);
 
 internal sealed record ProcessResult(int? ExitCode, string Output, string Error, bool Canceled = false)
 {
@@ -46,6 +47,11 @@ internal sealed class ProcessRunner : IProcessRunner
             }
         };
         foreach (var arg in request.Arguments) process.StartInfo.ArgumentList.Add(arg);
+        if (request.Environment != null)
+        {
+            foreach (var pair in request.Environment)
+                process.StartInfo.Environment[pair.Key] = pair.Value;
+        }
         var output = new StringBuilder();
         var error = new StringBuilder();
         Task readOutput = Task.CompletedTask, readError = Task.CompletedTask;

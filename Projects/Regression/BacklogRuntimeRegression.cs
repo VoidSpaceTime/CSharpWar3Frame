@@ -62,6 +62,7 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "SYNC-malformed-message-dropped", SyncMalformedMessageDropped));
         tests.Add(new(Group, "NATIVE-zero-handle-creation-paths", NativeZeroHandleCreationPaths));
         tests.Add(new(Group, "SYNC-register-after-trigger-failure", SyncRegisterAfterTriggerFailure));
+        tests.Add(new(Group, "TARGET-caster-excluded-unless-self", TargetCasterExcludedUnlessSelf));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -1403,6 +1404,40 @@ internal static class BacklogRuntimeRegression
             initializedField.SetValue(null, originalInitialized);
             UIRuntime.NativeReady = previousNative;
             SyncHelper.ResetForTests();
+        }
+    }
+
+    /// <summary>范围查询的施法者规则在所有参数组合下一致：默认/自定义筛选排除，仅 Self 保留。</summary>
+    private static void TargetCasterExcludedUnlessSelf()
+    {
+        GroupHelper.Grid.Clear();
+        const string custom = "target-caster-custom";
+        try
+        {
+            var store = new EntityStore();
+            var source = store.CreateEntity(new Position(0, 0, 0));
+            var near = store.CreateEntity(new Position(10, 0, 0));
+            var root = new SystemRoot(store);
+            root.Add(new SpatialGridSystem());
+            root.Update(new UpdateTick(.04f, .04f));
+            TargetFilterRegistry.Register(custom, (_, _) => true);
+
+            var defaults = GroupHelper.FindInCircle(source, 0, 0, 20);
+            Check.That(defaults.Count == 1 && defaults.Contains(near) && !defaults.Contains(source),
+                "default query excludes the caster");
+
+            var customResult = GroupHelper.FindInCircle(source, 0, 0, 20, TargetFilter.None, custom);
+            Check.That(customResult.Count == 1 && customResult.Contains(near) && !customResult.Contains(source),
+                "custom filter keeps the same caster rule");
+
+            var selfResult = GroupHelper.FindInCircle(source, 0, 0, 20, TargetFilter.Self);
+            Check.That(selfResult.Count == 1 && selfResult.Contains(source),
+                "TargetFilter.Self keeps the caster");
+        }
+        finally
+        {
+            TargetFilterRegistry.Unregister(custom);
+            GroupHelper.Grid.Clear();
         }
     }
 
