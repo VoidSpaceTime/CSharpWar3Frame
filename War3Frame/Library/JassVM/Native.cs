@@ -149,6 +149,7 @@ namespace War3Frame
         });
         private static List<Action> NativeCodeDelegates = [];
         private static readonly Dictionary<Action, uint> NamedNativeCodeCache = [];
+        private static readonly Dictionary<Action, string> NamedCodeNameCache = [];
         private static int _namedCodeIndex = 0;
 
         /// <summary>
@@ -274,9 +275,24 @@ namespace War3Frame
                 var id = vm.CreateJassFunction(name, opcodes);
                 // 同一委托复用具名 JASS 函数，避免批量注册撞上宿主函数表上限。
                 if (id != 0)
+                {
                     NamedNativeCodeCache[func] = id;
+                    NamedCodeNameCache[func] = name;
+                }
                 return id;
             }
+        }
+
+        /// <summary>
+        /// 为 Action 创建或复用具名 JASS 函数并返回函数名（供字符串函数名版原生注册 API 使用，
+        /// 例如 `DzTriggerRegisterKeyEvent`）。创建失败返回空字符串。
+        /// </summary>
+        internal static string GetOrCreateNamedCodeName(Action func)
+        {
+            if (NamedCodeNameCache.TryGetValue(func, out var existing))
+                return existing;
+            _ = CreateNamedNativeCode(func);
+            return NamedCodeNameCache.TryGetValue(func, out var created) ? created : string.Empty;
         }
 
         private static void EnsureNativeFunctionAvailable(nint func)

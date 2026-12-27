@@ -13,7 +13,6 @@ public static class UIInput
 
     private static UIComponent? _root;
     private static bool _nativeRegistered;
-    private static bool _keyPollAvailable;
     private static readonly List<JTrigger> _triggers = [];
 
     /// <summary>当前派发根。面板创建后由 kit 或测试设置。</summary>
@@ -24,8 +23,8 @@ public static class UIInput
     }
 
     /// <summary>
-    /// 是否启用按键输入。默认关闭；开启后在 Async tick 轮询 `DzIsKeyDown` 生成按键事件，
-    /// 不调用 `DzTriggerRegisterKeyEventByCode`（规避 YDWE 1.27 崩溃与 KKWE 回调触发不稳定）。
+    /// 是否启用按键输入。默认关闭；开启后在 JASS trigger action 内用字符串函数名版
+    /// `DzTriggerRegisterKeyEvent` 注册按键回调；不调用 `DzTriggerRegisterKeyEventByCode`。
     /// </summary>
     public static bool EnableKeyEvents { get; set; }
 
@@ -60,10 +59,11 @@ public static class UIInput
         var hasMove = HasNative("DzTriggerRegisterMouseMoveEventByCode");
         var hasWheel = HasNative("DzTriggerRegisterMouseWheelEventByCode") && HasNative("DzGetWheelDelta");
         var hasResize = HasNative("DzTriggerRegisterWindowResizeEventByCode");
-        var hasKey = HasNative("DzIsKeyDown")
+        var hasKey = HasNative("DzTriggerRegisterKeyEvent")
+            && HasNative("DzGetTriggerKey")
+            && HasNative("DzGetTriggerKeyPlayer")
             && HasNative("DzIsWindowActive")
             && HasNative("DzIsChatBoxOpen");
-        _keyPollAvailable = hasKey;
         if (!hasPointer || !hasMove || !hasWheel || !hasResize || !hasKey)
             Console.WriteLine($"[War3Frame] DzAPI 部分事件不可用，已跳过：pointer={hasPointer} move={hasMove} wheel={hasWheel} resize={hasResize} key={hasKey}");
 
@@ -99,8 +99,8 @@ public static class UIInput
             _triggers.Add(resize);
         }
 
-        if (hasKey && !EnableKeyEvents)
-            Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
+        if (hasKey && EnableKeyEvents) RegisterKeys();
+        else if (hasKey) Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
     }
 
     /// <summary>探测原生函数是否可用；未命中返回 0。</summary>
@@ -112,8 +112,6 @@ public static class UIInput
     /// <summary>消费队列并投递事件。time 由帧循环传入。</summary>
     public static void Pump(float time)
     {
-        PollKeys();
-
         var root = _root;
         if (root == null || root.IsDestroyed)
         {
@@ -226,7 +224,6 @@ public static class UIInput
     /// <summary>测试隔离。</summary>
     public static void ResetDispatch()
     {
-        Array.Clear(_keyStates, 0, _keyStates.Length);
         UIContext.Default.ResetInputState();
         _root = null;
     }
@@ -351,34 +348,66 @@ public static class UIInput
         _triggers.Add(trigger);
     }
 
+    private static readonly Action KeyDownCallback = OnNativeKeyDown;
+    private static readonly Action KeyUpCallback = OnNativeKeyUp;
+
     /// <summary>
-    /// 在 Async tick 轮询按键状态：仅窗口激活且聊天框关闭时采样，状态边沿生成
-    /// `KeyDown`/`KeyUp` 原始输入；窗口失焦或聊天框打开时清空按下状态且不补发事件。
+    /// 在 JASS trigger action 上下文中用字符串函数名版 `DzTriggerRegisterKeyEvent` 注册 94 键按下/松开；
+    /// 不使用 ByCode 系列原生注册。
     /// </summary>
-    private static void PollKeys()
+    private static void RegisterKeys()
     {
-        if (!_keyPollAvailable || !EnableKeyEvents || !UIRuntime.NativeReady)
-            return;
-
-        if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen())
+        var bootstrap = JassApi.CreateTrigger();
+        if (bootstrap.Handle == 0)
         {
-            Array.Clear(_keyStates, 0, _keyStates.Length);
+            Console.WriteLine("[War3Frame] 创建按键注册 trigger 失败（0 句柄），跳过按键注册");
             return;
         }
-
-        var player = LocalPlayerIndex();
-        var time = Game.AsyncTime;
-        for (var i = 0; i < KeyCodes.Length; i++)
+        HandleHelper.HandleAdd(bootstrap);
+        JassApi.TriggerAddAction(bootstrap, () =>
         {
-            var down = DzApi.DzIsKeyDown(KeyCodes[i]);
-            if (down == _keyStates[i])
-                continue;
+            var keyTrigger = JassApi.CreateTrigger();
+            if (keyTrigger.Handle == 0)
+            {
+                Console.WriteLine("[War3Frame] 创建按键 trigger 失败（0 句柄），跳过按键注册");
+                return;
+            }
+            HandleHelper.HandleAdd(keyTrigger);
+            var downName = War3.GetOrCreateNamedCodeName(KeyDownCallback);
+            var upName = War3.GetOrCreateNamedCodeName(KeyUpCallback);
+            if (downName.Length == 0 || upName.Length == 0)
+            {
+                Console.WriteLine("[War3Frame] 创建按键具名回调失败，跳过按键注册");
+                return;
+            }
 
-            _keyStates[i] = down;
-            UIInputQueue.Enqueue(new UIRawInput(
-                down ? UIRawKind.KeyDown : UIRawKind.KeyUp,
-                0, 0, player, 0, KeyCodes[i], time));
-        }
+            foreach (var key in KeyCodes)
+            {
+                DzApi.DzTriggerRegisterKeyEvent(keyTrigger, key, 1, false, downName);
+                DzApi.DzTriggerRegisterKeyEvent(keyTrigger, key, 0, false, upName);
+            }
+            _triggers.Add(keyTrigger);
+        });
+        JassApi.TriggerExecute(bootstrap);
+    }
+
+    /// <summary>按键按下原生回调：只做窗口/聊天过滤并入队。</summary>
+    private static void OnNativeKeyDown() => EnqueueKey(UIRawKind.KeyDown);
+
+    /// <summary>按键松开原生回调：只做窗口/聊天过滤并入队。</summary>
+    private static void OnNativeKeyUp() => EnqueueKey(UIRawKind.KeyUp);
+
+    /// <summary>按键回调只记录键码与玩家；窗口失焦或聊天框打开时不入队。</summary>
+    private static void EnqueueKey(UIRawKind kind)
+    {
+        if (!UIRuntime.NativeReady) return;
+        if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen()) return;
+
+        var key = DzApi.DzGetTriggerKey();
+        if (key <= 0) return;
+
+        var player = JassApi.GetPlayerId(DzApi.DzGetTriggerKeyPlayer());
+        UIInputQueue.Enqueue(new UIRawInput(kind, 0, 0, player, 0, key, Game.AsyncTime));
     }
 
     /// <summary>xlik 键码表：字母、数字、F1-F12、方向、小键盘、符号与修饰键共 94 键。</summary>
@@ -394,9 +423,6 @@ public static class UIInput
         144,
         8, 27, 9, 20, 37, 39, 38, 40, 45, 46, 36, 35, 33, 34, 13, 16, 17, 18
     ];
-
-    /// <summary>上一轮轮询得到的按键按下状态，与 <see cref="KeyCodes"/> 一一对应。</summary>
-    private static readonly bool[] _keyStates = new bool[KeyCodes.Length];
 
     private static void EnqueuePointer(UIRawKind kind, int wheel)
     {

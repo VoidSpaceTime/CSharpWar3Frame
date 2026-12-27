@@ -56,7 +56,7 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "UI-key-batch-survives-throw", UiKeyBatchSurvivesThrow));
         tests.Add(new(Group, "UI-key-without-root-dropped", UiKeyWithoutRootDropped));
         tests.Add(new(Group, "UI-key-table-matches-xlik", UiKeyTableMatchesXlik));
-        tests.Add(new(Group, "UI-key-polling-path", UiKeyPollingPath));
+        tests.Add(new(Group, "UI-key-event-registration-path", UiKeyEventRegistrationPath));
         tests.Add(new(Group, "UI-key-polling-without-native", UiKeyPollingWithoutNative));
         tests.Add(new(Group, "SYNC-decode-validation", SyncDecodeValidation));
         tests.Add(new(Group, "SYNC-malformed-message-dropped", SyncMalformedMessageDropped));
@@ -1228,26 +1228,31 @@ internal static class BacklogRuntimeRegression
             "named keys cover letters, function keys, symbols, numpad and modifiers");
     }
 
-    /// <summary>按键走 Async tick 轮询 DzIsKeyDown：不调用按键原生注册 API，窗口/聊天过滤与边沿检测存在。</summary>
-    private static void UiKeyPollingPath()
+    /// <summary>按键走事件驱动：trigger action 内用字符串函数名版 DzTriggerRegisterKeyEvent 注册，回调过滤后入队。</summary>
+    private static void UiKeyEventRegistrationPath()
     {
         var source = CompilationTest.Read("War3Frame/Src/Core/UI/UIInput.cs");
-        Check.That(!source.Contains("DzApi.DzTriggerRegisterKeyEventByCode")
-            && !source.Contains("DzApi.DzTriggerRegisterKeyEvent("),
-            "keyboard input never calls native key registration APIs");
-        Check.That(source.Contains("DzApi.DzIsKeyDown(KeyCodes[i])"),
-            "keyboard polling reads each key via DzIsKeyDown");
-        Check.That(source.Contains("if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen())")
-            && source.Contains("Array.Clear(_keyStates"),
-            "polling skips inactive windows and open chat box and clears pressed state");
-        Check.That(source.Contains("var hasKey = HasNative(\"DzIsKeyDown\")")
+        Check.That(!source.Contains("DzApi.DzTriggerRegisterKeyEventByCode("),
+            "keyboard input never calls ByCode native api");
+        Check.That(source.Contains("DzApi.DzTriggerRegisterKeyEvent(keyTrigger, key, 1, false, downName)")
+            && source.Contains("DzApi.DzTriggerRegisterKeyEvent(keyTrigger, key, 0, false, upName)"),
+            "press and release register via string function-name api");
+        Check.That(source.Contains("JassApi.TriggerAddAction(bootstrap")
+            && source.Contains("JassApi.TriggerExecute(bootstrap)"),
+            "key registration runs inside a JASS trigger action");
+        Check.That(source.Contains("War3.GetOrCreateNamedCodeName(KeyDownCallback)")
+            && source.Contains("War3.GetOrCreateNamedCodeName(KeyUpCallback)"),
+            "key callbacks use shared named JASS functions");
+        Check.That(source.Contains("if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen()) return;")
+            && source.Contains("var key = DzApi.DzGetTriggerKey();"),
+            "native key callback filters inactive window/open chat and reads trigger key");
+        Check.That(source.Contains("HasNative(\"DzTriggerRegisterKeyEvent\")")
+            && source.Contains("HasNative(\"DzGetTriggerKey\")")
+            && source.Contains("HasNative(\"DzGetTriggerKeyPlayer\")")
             && source.Contains("HasNative(\"DzIsWindowActive\")")
             && source.Contains("HasNative(\"DzIsChatBoxOpen\")"),
-            "key polling probes required native functions");
-        Check.That(source.Contains("UIInputQueue.Enqueue(new UIRawInput(")
-            && source.Contains("down ? UIRawKind.KeyDown : UIRawKind.KeyUp"),
-            "polling enqueues rising/falling key raw inputs");
-        Check.That(source.Contains("PollKeys();"), "Pump polls keyboard state on every Async tick");
+            "key event probes required native functions");
+        Check.That(!source.Contains("PollKeys"), "keyboard polling loop is removed");
     }
 
     /// <summary>原生未就绪时 IsKeyDown 安全返回 false。</summary>
