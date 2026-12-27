@@ -13,6 +13,7 @@ public static class UIInput
 
     private static UIComponent? _root;
     private static bool _nativeRegistered;
+    private static bool _keyPollAvailable;
     private static readonly List<JTrigger> _triggers = [];
 
     /// <summary>当前派发根。面板创建后由 kit 或测试设置。</summary>
@@ -23,10 +24,24 @@ public static class UIInput
     }
 
     /// <summary>
-    /// 是否注册按键事件。默认关闭：部分 DzAPI 实现（如 YDWE 1.27）暴露了函数指针，
-    /// 但调用会直接崩溃，无法通过指针探测区分；需要键盘输入的实现须自行开启并验证。
+    /// 是否启用按键输入。默认关闭；开启后在 Async tick 轮询 `DzIsKeyDown` 生成按键事件，
+    /// 不调用 `DzTriggerRegisterKeyEventByCode`（规避 YDWE 1.27 崩溃与 KKWE 回调触发不稳定）。
     /// </summary>
     public static bool EnableKeyEvents { get; set; }
+
+    /// <summary>默认上下文的按键按下事件门面。</summary>
+    public static event Action<UIKeyEvent>? KeyDown
+    {
+        add => UIContext.Default.KeyDown += value;
+        remove => UIContext.Default.KeyDown -= value;
+    }
+
+    /// <summary>默认上下文的按键松开事件门面。</summary>
+    public static event Action<UIKeyEvent>? KeyUp
+    {
+        add => UIContext.Default.KeyUp += value;
+        remove => UIContext.Default.KeyUp -= value;
+    }
 
     /// <summary>当前指针捕获。松开后清空。</summary>
     /// <summary>默认上下文中当前捕获指针的控件。</summary>
@@ -45,7 +60,10 @@ public static class UIInput
         var hasMove = HasNative("DzTriggerRegisterMouseMoveEventByCode");
         var hasWheel = HasNative("DzTriggerRegisterMouseWheelEventByCode") && HasNative("DzGetWheelDelta");
         var hasResize = HasNative("DzTriggerRegisterWindowResizeEventByCode");
-        var hasKey = HasNative("DzTriggerRegisterKeyEventByCode");
+        var hasKey = HasNative("DzIsKeyDown")
+            && HasNative("DzIsWindowActive")
+            && HasNative("DzIsChatBoxOpen");
+        _keyPollAvailable = hasKey;
         if (!hasPointer || !hasMove || !hasWheel || !hasResize || !hasKey)
             Console.WriteLine($"[War3Frame] DzAPI 部分事件不可用，已跳过：pointer={hasPointer} move={hasMove} wheel={hasWheel} resize={hasResize} key={hasKey}");
 
@@ -81,8 +99,8 @@ public static class UIInput
             _triggers.Add(resize);
         }
 
-        if (hasKey && EnableKeyEvents) RegisterKeys();
-        else if (hasKey) Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
+        if (hasKey && !EnableKeyEvents)
+            Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
     }
 
     /// <summary>探测原生函数是否可用；未命中返回 0。</summary>
@@ -94,6 +112,8 @@ public static class UIInput
     /// <summary>消费队列并投递事件。time 由帧循环传入。</summary>
     public static void Pump(float time)
     {
+        PollKeys();
+
         var root = _root;
         if (root == null || root.IsDestroyed)
         {
@@ -122,10 +142,22 @@ public static class UIInput
                 continue;
             }
 
-            if (input.Kind is UIRawKind.KeyDown or UIRawKind.KeyUp)
-                continue;
-
             if (input.PlayerIndex != local) continue;
+
+            if (input.Kind is UIRawKind.KeyDown or UIRawKind.KeyUp)
+            {
+                try
+                {
+                    var inputTime = input.Time > 0f ? input.Time : time;
+                    DispatchKey(root.Context, input, inputTime);
+                }
+                catch (Exception exception)
+                {
+                    Console.WriteLine($"[War3Frame] UI 按键回调异常 kind={input.Kind}: {exception.Message}");
+                }
+                continue;
+            }
+
             root.FlushLayout();
             try
             {
@@ -194,6 +226,7 @@ public static class UIInput
     /// <summary>测试隔离。</summary>
     public static void ResetDispatch()
     {
+        Array.Clear(_keyStates, 0, _keyStates.Length);
         UIContext.Default.ResetInputState();
         _root = null;
     }
@@ -215,6 +248,28 @@ public static class UIInput
             context.LastPressed = null;
             context.LastPressedTime = float.NegativeInfinity;
         }
+    }
+
+    /// <summary>默认上下文键盘轮询：查询指定键当前是否按下；原生不可用时返回 false。</summary>
+    public static bool IsKeyDown(UIKey key) => IsKeyDown((int)key);
+
+    /// <summary>默认上下文键盘轮询：使用原始虚拟键码查询；原生不可用时返回 false。</summary>
+    public static bool IsKeyDown(int keyCode)
+    {
+        if (!UIRuntime.NativeReady || !HasNative("DzIsKeyDown"))
+            return false;
+
+        return DzApi.DzIsKeyDown(keyCode);
+    }
+
+    /// <summary>向指定上下文派发一次本地按键事件。</summary>
+    private static void DispatchKey(UIContext context, UIRawInput input, float time)
+    {
+        var keyEvent = new UIKeyEvent((UIKey)input.Key, input.Key, input.PlayerIndex, time);
+        if (input.Kind == UIRawKind.KeyDown)
+            context.RaiseKeyDown(keyEvent);
+        else
+            context.RaiseKeyUp(keyEvent);
     }
 
     /// <summary>向指定根容器派发一次输入；捕获/悬停/双击状态按根容器所属上下文隔离。</summary>
@@ -296,47 +351,52 @@ public static class UIInput
         _triggers.Add(trigger);
     }
 
-    /// <summary>常用键各注册按下与松开一次。回调只入队，不派发焦点。</summary>
-    private static void RegisterKeys()
+    /// <summary>
+    /// 在 Async tick 轮询按键状态：仅窗口激活且聊天框关闭时采样，状态边沿生成
+    /// `KeyDown`/`KeyUp` 原始输入；窗口失焦或聊天框打开时清空按下状态且不补发事件。
+    /// </summary>
+    private static void PollKeys()
     {
-        Span<int> keys = stackalloc int[46];
-        var count = 0;
-        keys[count++] = 0x08;
-        keys[count++] = 0x09;
-        keys[count++] = 0x0D;
-        keys[count++] = 0x1B;
-        keys[count++] = 0x20;
-        for (var key = 0x25; key <= 0x28; key++)
-            keys[count++] = key;
-        for (var key = 0x30; key <= 0x39; key++)
-            keys[count++] = key;
-        for (var key = 0x41; key <= 0x5A; key++)
-            keys[count++] = key;
+        if (!_keyPollAvailable || !EnableKeyEvents || !UIRuntime.NativeReady)
+            return;
 
-        for (var i = 0; i < count; i++)
+        if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen())
         {
-            var key = keys[i];
-            RegisterKey(key, 1, UIRawKind.KeyDown);
-            RegisterKey(key, 0, UIRawKind.KeyUp);
+            Array.Clear(_keyStates, 0, _keyStates.Length);
+            return;
+        }
+
+        var player = LocalPlayerIndex();
+        var time = Game.AsyncTime;
+        for (var i = 0; i < KeyCodes.Length; i++)
+        {
+            var down = DzApi.DzIsKeyDown(KeyCodes[i]);
+            if (down == _keyStates[i])
+                continue;
+
+            _keyStates[i] = down;
+            UIInputQueue.Enqueue(new UIRawInput(
+                down ? UIRawKind.KeyDown : UIRawKind.KeyUp,
+                0, 0, player, 0, KeyCodes[i], time));
         }
     }
 
-    /// <summary>注册单个按键。status 与鼠标一致：1 按下，0 松开。</summary>
-    private static void RegisterKey(int key, int status, UIRawKind kind)
-    {
-        var trigger = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(trigger);
-        DzApi.DzTriggerRegisterKeyEventByCode(trigger, key, status, true, () => EnqueueKey(kind));
-        _triggers.Add(trigger);
-    }
+    /// <summary>xlik 键码表：字母、数字、F1-F12、方向、小键盘、符号与修饰键共 94 键。</summary>
+    private static readonly int[] KeyCodes =
+    [
+        32,
+        48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+        65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+        192, 189, 187, 220, 219, 221, 186, 222, 188, 190, 191,
+        112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123,
+        96, 97, 98, 99, 100, 101, 102, 103, 104, 105,
+        106, 107, 109, 110, 111,
+        144,
+        8, 27, 9, 20, 37, 39, 38, 40, 45, 46, 36, 35, 33, 34, 13, 16, 17, 18
+    ];
 
-    /// <summary>按键回调只记录键码与玩家。</summary>
-    private static void EnqueueKey(UIRawKind kind)
-    {
-        if (!UIRuntime.NativeReady) return;
-        var player = JassApi.GetPlayerId(DzApi.DzGetTriggerKeyPlayer());
-        UIInputQueue.Enqueue(new UIRawInput(kind, 0, 0, player, 0, DzApi.DzGetTriggerKey(), Game.AsyncTime));
-    }
+    /// <summary>上一轮轮询得到的按键按下状态，与 <see cref="KeyCodes"/> 一一对应。</summary>
+    private static readonly bool[] _keyStates = new bool[KeyCodes.Length];
 
     private static void EnqueuePointer(UIRawKind kind, int wheel)
     {

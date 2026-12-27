@@ -74,6 +74,18 @@ public sealed class UIContext
     /// <summary>当前悬停控件。</summary>
     public UIComponent? Hover { get; internal set; }
 
+    /// <summary>本地按键按下事件；只在 Async tick 的输入派发中触发。</summary>
+    public event Action<UIKeyEvent>? KeyDown;
+
+    /// <summary>本地按键松开事件；只在 Async tick 的输入派发中触发。</summary>
+    public event Action<UIKeyEvent>? KeyUp;
+
+    /// <summary>派发按键按下事件。</summary>
+    internal void RaiseKeyDown(UIKeyEvent keyEvent) => KeyDown?.Invoke(keyEvent);
+
+    /// <summary>派发按键松开事件。</summary>
+    internal void RaiseKeyUp(UIKeyEvent keyEvent) => KeyUp?.Invoke(keyEvent);
+
     internal UIComponent? LastPressed;
     internal float LastPressedTime = float.NegativeInfinity;
 

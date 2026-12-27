@@ -51,6 +51,13 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "UI-input-event-time-preserved", UiInputEventTimePreserved));
         tests.Add(new(Group, "SYNC-prefix-native-registration-deduped", SyncPrefixNativeRegistrationDeduped));
         tests.Add(new(Group, "UI-visual-properties-deferred", UiVisualPropertiesDeferred));
+        tests.Add(new(Group, "UI-key-down-dispatches-local", UiKeyDownDispatchesLocal));
+        tests.Add(new(Group, "UI-key-input-filters-remote", UiKeyInputFiltersRemote));
+        tests.Add(new(Group, "UI-key-batch-survives-throw", UiKeyBatchSurvivesThrow));
+        tests.Add(new(Group, "UI-key-without-root-dropped", UiKeyWithoutRootDropped));
+        tests.Add(new(Group, "UI-key-table-matches-xlik", UiKeyTableMatchesXlik));
+        tests.Add(new(Group, "UI-key-polling-path", UiKeyPollingPath));
+        tests.Add(new(Group, "UI-key-polling-without-native", UiKeyPollingWithoutNative));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -1062,6 +1069,201 @@ internal static class BacklogRuntimeRegression
     }
 
     /// <summary>创建无原生句柄的隔离游戏实体。</summary>
+    /// <summary>本地按键事件携带键码、原始键码、玩家与事件时间派发到默认上下文。</summary>
+    private static void UiKeyDownDispatchesLocal()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        UIInput.Root = panel;
+        var down = new List<UIKeyEvent>();
+        var up = new List<UIKeyEvent>();
+        Action<UIKeyEvent> onDown = e => down.Add(e);
+        Action<UIKeyEvent> onUp = e => up.Add(e);
+        UIInput.KeyDown += onDown;
+        UIInput.KeyUp += onUp;
+        try
+        {
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.25f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.A, time: 0.4f));
+            UIInput.Pump(0.5f);
+
+            Check.That(down.Count == 1 && up.Count == 1, "key down/up each dispatch once");
+            Check.That(down[0].Key == UIKey.A && down[0].RawKeyCode == 65 && down[0].PlayerIndex == 0,
+                "key down carries A and player 0");
+            Check.Near(down[0].Time, 0.25, "key down keeps event time");
+            Check.Near(up[0].Time, 0.4, "key up keeps event time");
+        }
+        finally
+        {
+            UIInput.KeyDown -= onDown;
+            UIInput.KeyUp -= onUp;
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>非本地玩家的按键输入被丢弃，本地输入仍正常派发。</summary>
+    private static void UiKeyInputFiltersRemote()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        UIInput.Root = panel;
+        var keys = new List<UIKey>();
+        Action<UIKeyEvent> onDown = e => keys.Add(e.Key);
+        UIInput.KeyDown += onDown;
+        try
+        {
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 1, key: (int)UIKey.B, time: 0.1f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.C, time: 0.2f));
+            UIInput.Pump(0.3f);
+
+            Check.That(keys.Count == 1 && keys[0] == UIKey.C, "remote player key is dropped and local key dispatched");
+        }
+        finally
+        {
+            UIInput.KeyDown -= onDown;
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>按键回调异常不中断同批后续输入。</summary>
+    private static void UiKeyBatchSurvivesThrow()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var panel = new UIFrame(0);
+        UIInput.Root = panel;
+        var upKeys = new List<UIKey>();
+        Action<UIKeyEvent> onDown = _ => throw new InvalidOperationException("key callback failure");
+        Action<UIKeyEvent> onUp = e => upKeys.Add(e.Key);
+        UIInput.KeyDown += onDown;
+        UIInput.KeyUp += onUp;
+        var threw = false;
+        try
+        {
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Q, time: 0.1f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Q, time: 0.2f));
+            try { UIInput.Pump(0.3f); } catch { threw = true; }
+
+            Check.That(!threw, "key callback exception is caught in Async tick");
+            Check.That(upKeys.Count == 1 && upKeys[0] == UIKey.Q, "subsequent key up is still dispatched");
+        }
+        finally
+        {
+            UIInput.KeyDown -= onDown;
+            UIInput.KeyUp -= onUp;
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>无输入根时按键输入被丢弃，不积压到后来设置的根。</summary>
+    private static void UiKeyWithoutRootDropped()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        var keys = new List<UIKey>();
+        Action<UIKeyEvent> onDown = e => keys.Add(e.Key);
+        UIInput.KeyDown += onDown;
+        var panel = new UIFrame(0);
+        try
+        {
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.E, time: 0.1f));
+            UIInput.Pump(0.2f);
+            UIInput.Root = panel;
+            UIInput.Pump(0.3f);
+
+            Check.That(keys.Count == 0, "key queued without root is dropped before root is set");
+        }
+        finally
+        {
+            UIInput.KeyDown -= onDown;
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>UIKey 枚举与注册键码表均为 xlik 的 94 键且一致。</summary>
+    private static void UiKeyTableMatchesXlik()
+    {
+        var field = typeof(UIInput).GetField("KeyCodes", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var codes = (int[])field.GetValue(null)!;
+        var enumValues = Enum.GetValues<UIKey>().Select(v => (int)v).ToArray();
+
+        Check.That(codes.Length == 94 && codes.Distinct().Count() == 94, "registered key table has 94 distinct keys");
+        Check.That(enumValues.Length == 94 && enumValues.Distinct().Count() == 94, "UIKey exposes 94 distinct keys");
+        Check.That(codes.Order().SequenceEqual(enumValues.Order()), "UIKey values match registered key table");
+        Check.That(codes.Contains((int)UIKey.A) && codes.Contains((int)UIKey.F1)
+            && codes.Contains((int)UIKey.Tilde) && codes.Contains((int)UIKey.NumpadAdd)
+            && codes.Contains((int)UIKey.Control) && codes.Contains((int)UIKey.Space),
+            "named keys cover letters, function keys, symbols, numpad and modifiers");
+    }
+
+    /// <summary>按键走 Async tick 轮询 DzIsKeyDown：不调用按键原生注册 API，窗口/聊天过滤与边沿检测存在。</summary>
+    private static void UiKeyPollingPath()
+    {
+        var source = CompilationTest.Read("War3Frame/Src/Core/UI/UIInput.cs");
+        Check.That(!source.Contains("DzApi.DzTriggerRegisterKeyEventByCode")
+            && !source.Contains("DzApi.DzTriggerRegisterKeyEvent("),
+            "keyboard input never calls native key registration APIs");
+        Check.That(source.Contains("DzApi.DzIsKeyDown(KeyCodes[i])"),
+            "keyboard polling reads each key via DzIsKeyDown");
+        Check.That(source.Contains("if (!DzApi.DzIsWindowActive() || DzApi.DzIsChatBoxOpen())")
+            && source.Contains("Array.Clear(_keyStates"),
+            "polling skips inactive windows and open chat box and clears pressed state");
+        Check.That(source.Contains("var hasKey = HasNative(\"DzIsKeyDown\")")
+            && source.Contains("HasNative(\"DzIsWindowActive\")")
+            && source.Contains("HasNative(\"DzIsChatBoxOpen\")"),
+            "key polling probes required native functions");
+        Check.That(source.Contains("UIInputQueue.Enqueue(new UIRawInput(")
+            && source.Contains("down ? UIRawKind.KeyDown : UIRawKind.KeyUp"),
+            "polling enqueues rising/falling key raw inputs");
+        Check.That(source.Contains("PollKeys();"), "Pump polls keyboard state on every Async tick");
+    }
+
+    /// <summary>原生未就绪时 IsKeyDown 安全返回 false。</summary>
+    private static void UiKeyPollingWithoutNative()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        try
+        {
+            Check.That(!UIInput.IsKeyDown(UIKey.A), "UIKey polling returns false without native");
+            Check.That(!UIInput.IsKeyDown(65), "raw code polling returns false without native");
+        }
+        finally
+        {
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
     private static Entity Caster(EntityStore store, float x = 0, float y = 0)
         => store.CreateEntity(new Position(x, y, 0),
             new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });

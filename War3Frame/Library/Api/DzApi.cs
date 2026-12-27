@@ -30,6 +30,7 @@ namespace War3Frame
         private static readonly IntPtr _dzTriggerRegisterWindowResizeEventPtr = War3.GetNativeFunction("DzTriggerRegisterWindowResizeEvent");
         private static readonly IntPtr _dzTriggerRegisterWindowResizeEventByCodePtr = War3.GetNativeFunction("DzTriggerRegisterWindowResizeEventByCode");
         private static readonly IntPtr _dzIsWindowActivePtr = War3.GetNativeFunction("DzIsWindowActive");
+        private static readonly IntPtr _dzIsChatBoxOpenPtr = War3.GetNativeFunction("DzIsChatBoxOpen");
         private static readonly IntPtr _dzDestructablePositionPtr = War3.GetNativeFunction("DzDestructablePosition");
         private static readonly IntPtr _dzSetUnitPositionPtr = War3.GetNativeFunction("DzSetUnitPosition");
         private static readonly IntPtr _dzExecuteFuncPtr = War3.GetNativeFunction("DzExecuteFunc");
@@ -252,6 +253,12 @@ namespace War3Frame
             War3.CallNative(_dzTriggerRegisterKeyEventByCodePtr, trig.Handle, key, status, sync, new War3.DzAction(funcHandle));
         }
 
+        /// <summary>以 null trigger 注册按键事件；xlik 路径使用 sync=false 的本地回调。</summary>
+        public static void DzTriggerRegisterKeyEventByCode(int key, int status, bool sync, Action funcHandle)
+        {
+            War3.CallNative(_dzTriggerRegisterKeyEventByCodePtr, 0, key, status, sync, new War3.DzAction(funcHandle));
+        }
+
         public static void DzTriggerRegisterMouseWheelEvent(JTrigger trig, bool sync, string func)
         {
             War3.CallNative(_dzTriggerRegisterMouseWheelEventPtr, trig.Handle, sync, func);
@@ -371,6 +378,12 @@ namespace War3Frame
         public static bool DzIsWindowActive()
         {
             return War3.CallNative<bool>(_dzIsWindowActivePtr);
+        }
+
+        /// <summary>聊天框是否处于打开状态。</summary>
+        public static bool DzIsChatBoxOpen()
+        {
+            return War3.CallNative<bool>(_dzIsChatBoxOpenPtr);
         }
 
 
