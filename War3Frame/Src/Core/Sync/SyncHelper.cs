@@ -40,6 +40,9 @@ public static class SyncHelper
     private static bool _inboundOverflowWarned;
     private static bool _syncRegisterUnavailableWarned;
     private static bool _syncSendUnavailableWarned;
+    private static bool _decodeFormatWarned;
+    private static bool _decodeFloatWarned;
+    private static bool _inboundFormatWarned;
 
     /// <summary>单 prefix 上次发送时间，用于 0.07s 发送限流。</summary>
     private static readonly Dictionary<string, float> _lastFlush = new(StringComparer.Ordinal);
@@ -175,6 +178,12 @@ public static class SyncHelper
         if (string.IsNullOrEmpty(prefix) || !_handlers.TryGetValue(prefix, out var handler))
             return;
 
+        if (!TryDecode(data, out _))
+        {
+            WarnOnce(ref _inboundFormatWarned, $"同步单条消息格式无效，已丢弃（示例：{Sample(data)}）");
+            return;
+        }
+
         try
         {
             handler(player!, data);
@@ -198,6 +207,12 @@ public static class SyncHelper
     {
         foreach (var message in SyncBatch.SplitPayload(data))
         {
+            if (!TryDecode(message, out _))
+            {
+                WarnOnce(ref _inboundFormatWarned, $"同步单条消息格式无效，已丢弃（示例：{Sample(message)}）");
+                continue;
+            }
+
             if (_inbox.Count >= MaxInboundMessages)
             {
                 _inbox.Dequeue();
@@ -335,6 +350,9 @@ public static class SyncHelper
         _syncRegisterUnavailableWarned = false;
         _syncSendUnavailableWarned = false;
         _inboundOverflowWarned = false;
+        _decodeFormatWarned = false;
+        _decodeFloatWarned = false;
+        _inboundFormatWarned = false;
         TransportOverride = null;
     }
 
@@ -469,12 +487,37 @@ public static class SyncHelper
     }
 
     /// <summary>
-    /// 解码紧凑字符串为参数数组
+    /// 解码紧凑字符串为参数数组。
     /// 示例: Decode("use|a3|b7") → ["use", "a3", "b7"]
+    /// 失败时记录诊断并返回空数组，不抛异常（同步数据属于信任边界）。
     /// </summary>
     public static string[] Decode(string data)
     {
-        return data.Split(Separator);
+        if (TryDecode(data, out var fields))
+            return fields;
+
+        WarnOnce(ref _decodeFormatWarned, $"同步文本格式无效，返回空字段（示例：{Sample(data)}）");
+        return fields;
+    }
+
+    /// <summary>
+    /// 尝试把紧凑字符串解码为字段数组：空串或任一空字段返回 false，不抛异常。
+    /// </summary>
+    public static bool TryDecode(string? data, out string[] fields)
+    {
+        fields = Array.Empty<string>();
+        if (string.IsNullOrEmpty(data))
+            return false;
+
+        var parts = data.Split(Separator);
+        foreach (var part in parts)
+        {
+            if (part.Length == 0)
+                return false;
+        }
+
+        fields = parts;
+        return true;
     }
 
     /// <summary>
@@ -495,14 +538,16 @@ public static class SyncHelper
     }
 
     /// <summary>
-    /// 解码浮点数；无效输入抛 FormatException。
+    /// 解码浮点数；无效输入记录诊断并返回 0，不抛异常。
     /// 与 <see cref="EncodeFloat"/> 对称，固定按不变区域解析。
     /// </summary>
     public static float DecodeFloat(string encoded)
     {
-        if (!TryDecodeFloat(encoded, out var value))
-            throw new FormatException($"无效的同步浮点数：{encoded}");
-        return value;
+        if (TryDecodeFloat(encoded, out var value))
+            return value;
+
+        WarnOnce(ref _decodeFloatWarned, $"同步浮点格式无效，返回 0（示例：{Sample(encoded)}）");
+        return 0f;
     }
 
     /// <summary>尝试解析同步浮点数（1 位小数定点），失败返回 false。</summary>
@@ -514,6 +559,21 @@ public static class SyncHelper
 
         value = scaled / 10f;
         return true;
+    }
+
+    /// <summary>尝试解析同步整数（不变区域），失败返回 false。</summary>
+    public static bool TryDecodeInt(string? encoded, out int value)
+    {
+        value = 0;
+        return int.TryParse(encoded, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>日志样本截断，避免畸形同步数据刷屏或泄露过长内容。</summary>
+    private static string Sample(string? data)
+    {
+        if (data is null)
+            return "<null>";
+        return data.Length <= 24 ? data : data[..24] + "...";
     }
 
     #endregion

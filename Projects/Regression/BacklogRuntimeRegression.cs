@@ -58,6 +58,8 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "UI-key-table-matches-xlik", UiKeyTableMatchesXlik));
         tests.Add(new(Group, "UI-key-polling-path", UiKeyPollingPath));
         tests.Add(new(Group, "UI-key-polling-without-native", UiKeyPollingWithoutNative));
+        tests.Add(new(Group, "SYNC-decode-validation", SyncDecodeValidation));
+        tests.Add(new(Group, "SYNC-malformed-message-dropped", SyncMalformedMessageDropped));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -1261,6 +1263,77 @@ internal static class BacklogRuntimeRegression
         finally
         {
             UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>同步文本/数值解码容错：畸形输入返回空数组/0 且不抛异常；合法输入结果不变。</summary>
+    private static void SyncDecodeValidation()
+    {
+        Check.That(!SyncHelper.TryDecode(null, out _), "null text is rejected");
+        Check.That(!SyncHelper.TryDecode("", out _), "empty text is rejected");
+        Check.That(!SyncHelper.TryDecode("|", out _), "separator-only text is rejected");
+        Check.That(!SyncHelper.TryDecode("a|", out _), "trailing empty field is rejected");
+        Check.That(!SyncHelper.TryDecode("|a", out _), "leading empty field is rejected");
+        Check.That(!SyncHelper.TryDecode("a||b", out _), "middle empty field is rejected");
+        Check.That(SyncHelper.TryDecode("use|a3|b7", out var fields)
+            && fields.Length == 3 && fields[0] == "use" && fields[1] == "a3" && fields[2] == "b7",
+            "valid fields decode unchanged");
+        Check.That(SyncHelper.TryDecode("open", out var single) && single.Length == 1 && single[0] == "open",
+            "single-field message is valid");
+
+        var threw = false;
+        string[] decoded = [];
+        try { decoded = SyncHelper.Decode("a|"); } catch { threw = true; }
+        Check.That(!threw && decoded.Length == 0, "malformed text returns empty fields without throwing");
+        threw = false;
+        string[] decodedNull = [];
+        try { decodedNull = SyncHelper.Decode(null!); } catch { threw = true; }
+        Check.That(!threw && decodedNull.Length == 0, "null text returns empty fields without throwing");
+        Check.That(SyncHelper.Decode("use|a3").Length == 2, "valid Decode keeps fields");
+
+        threw = false;
+        var badFloat = -1f;
+        try { badFloat = SyncHelper.DecodeFloat("bad"); } catch { threw = true; }
+        Check.That(!threw && badFloat == 0f, "malformed float returns 0 without throwing");
+        Check.Near(SyncHelper.DecodeFloat("123"), 12.3f, "valid float decode unchanged");
+
+        Check.That(SyncHelper.TryDecodeInt("-15", out var intValue) && intValue == -15,
+            "try-decode int parses valid value");
+        Check.That(!SyncHelper.TryDecodeInt("bad", out _) && !SyncHelper.TryDecodeInt(null, out _),
+            "try-decode int rejects invalid inputs");
+    }
+
+    /// <summary>入站路径丢弃含空字段的畸形单条消息且不调用处理器；合法消息照常分发。</summary>
+    private static void SyncMalformedMessageDropped()
+    {
+        SyncHelper.ResetForTests();
+        try
+        {
+            var received = new List<string>();
+            SyncHelper.Register("sync:message-shape", (_, data) => received.Add(data));
+
+            SyncHelper.Dispatch("sync:message-shape", "a|", null);
+            SyncHelper.Dispatch("sync:message-shape", "|a", null);
+            SyncHelper.Dispatch("sync:message-shape", "ok", null);
+            SyncHelper.Dispatch("sync:message-shape", "use|a", null);
+            Check.That(received.Count == 2 && received[0] == "ok" && received[1] == "use|a",
+                "malformed direct dispatch is dropped and valid messages still arrive");
+
+            SyncHelper.DispatchPayload("sync:message-shape", "x||a|", null);
+            Check.That(received.Count == 3 && received[2] == "x",
+                "malformed batch segment is dropped and valid segment arrives");
+
+            var queued = 0;
+            SyncHelper.Register("sync:message-shape-q", (_, _) => queued++);
+            SyncHelper.EnqueuePayload("sync:message-shape-q", "ok|||a|", null);
+            SyncHelper.DispatchInbox();
+            Check.That(queued == 1, "malformed queued message is dropped before dispatch");
+        }
+        finally
+        {
+            SyncHelper.Unregister("sync:message-shape");
+            SyncHelper.Unregister("sync:message-shape-q");
+            SyncHelper.ResetForTests();
         }
     }
 
