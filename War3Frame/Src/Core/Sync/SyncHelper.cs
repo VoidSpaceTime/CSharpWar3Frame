@@ -40,6 +40,7 @@ public static class SyncHelper
     private static bool _inboundOverflowWarned;
     private static bool _syncRegisterUnavailableWarned;
     private static bool _syncSendUnavailableWarned;
+    private static bool _syncTriggerUnavailableWarned;
     private static bool _decodeFormatWarned;
     private static bool _decodeFloatWarned;
     private static bool _inboundFormatWarned;
@@ -85,6 +86,13 @@ public static class SyncHelper
         _initialized = true;
 
         _syncTrigger = JassApi.CreateTrigger();
+        if (_syncTrigger.Handle == 0)
+        {
+            _syncTrigger = null;
+            WarnOnce(ref _syncTriggerUnavailableWarned, "创建同步 trigger 失败（0 句柄），同步接收已禁用（本地处理器保留）");
+            return;
+        }
+
         HandleHelper.HandleAdd(_syncTrigger); // 保活：原生 trigger 需登记句柄引用
         JassApi.TriggerAddAction(_syncTrigger, OnSyncReceived);
 
@@ -118,10 +126,10 @@ public static class SyncHelper
 
         if (_syncTrigger is null)
         {
-            if (UIRuntime.NativeReady)
+            if (UIRuntime.NativeReady && !_initialized)
                 throw new InvalidOperationException("SyncHelper.Register 必须在 SyncHelper.Initialize 之后调用");
 
-            // 非原生环境（回归/工具）：只登记处理器，供 Dispatch 驱动。
+            // 非原生环境（回归/工具）或初始化时 trigger 创建失败：只登记处理器供 Dispatch 驱动。
             return;
         }
 
@@ -349,6 +357,7 @@ public static class SyncHelper
         _nativeRegistered.Clear();
         _syncRegisterUnavailableWarned = false;
         _syncSendUnavailableWarned = false;
+        _syncTriggerUnavailableWarned = false;
         _inboundOverflowWarned = false;
         _decodeFormatWarned = false;
         _decodeFloatWarned = false;

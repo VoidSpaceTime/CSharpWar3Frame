@@ -77,26 +77,29 @@ public static class UIInput
 
         if (hasMove)
         {
-            var move = JassApi.CreateTrigger();
-            HandleHelper.HandleAdd(move);
-            DzApi.DzTriggerRegisterMouseMoveEventByCode(move, true, () => EnqueuePointer(UIRawKind.Move, 0));
-            _triggers.Add(move);
+            if (TryCreateTrigger("鼠标移动") is { } move)
+            {
+                DzApi.DzTriggerRegisterMouseMoveEventByCode(move, true, () => EnqueuePointer(UIRawKind.Move, 0));
+                _triggers.Add(move);
+            }
         }
 
         if (hasWheel)
         {
-            var wheel = JassApi.CreateTrigger();
-            HandleHelper.HandleAdd(wheel);
-            DzApi.DzTriggerRegisterMouseWheelEventByCode(wheel, true, () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta()));
-            _triggers.Add(wheel);
+            if (TryCreateTrigger("鼠标滚轮") is { } wheel)
+            {
+                DzApi.DzTriggerRegisterMouseWheelEventByCode(wheel, true, () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta()));
+                _triggers.Add(wheel);
+            }
         }
 
         if (hasResize)
         {
-            var resize = JassApi.CreateTrigger();
-            HandleHelper.HandleAdd(resize);
-            DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime)));
-            _triggers.Add(resize);
+            if (TryCreateTrigger("窗口缩放") is { } resize)
+            {
+                DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime)));
+                _triggers.Add(resize);
+            }
         }
 
         if (hasKey && EnableKeyEvents) RegisterKeys();
@@ -342,10 +345,25 @@ public static class UIInput
 
     private static void RegisterButton(int button, bool down, UIRawKind kind)
     {
-        var trigger = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(trigger);
+        if (TryCreateTrigger("鼠标按键") is not { } trigger)
+            return;
+
         DzApi.DzTriggerRegisterMouseEventByCode(trigger, button, down ? 1 : 0, true, () => EnqueuePointer(kind, 0));
         _triggers.Add(trigger);
+    }
+
+    /// <summary>创建输入触发器并登记句柄；返回 0 句柄时输出诊断并返回 null，调用方跳过注册。</summary>
+    private static JTrigger? TryCreateTrigger(string label)
+    {
+        var trigger = JassApi.CreateTrigger();
+        if (trigger.Handle != 0)
+        {
+            HandleHelper.HandleAdd(trigger);
+            return trigger;
+        }
+
+        Console.WriteLine($"[War3Frame] 创建{label} trigger 失败（0 句柄），已跳过");
+        return null;
     }
 
     private static readonly Action KeyDownCallback = OnNativeKeyDown;
@@ -357,22 +375,14 @@ public static class UIInput
     /// </summary>
     private static void RegisterKeys()
     {
-        var bootstrap = JassApi.CreateTrigger();
-        if (bootstrap.Handle == 0)
-        {
-            Console.WriteLine("[War3Frame] 创建按键注册 trigger 失败（0 句柄），跳过按键注册");
+        if (TryCreateTrigger("按键注册") is not { } bootstrap)
             return;
-        }
-        HandleHelper.HandleAdd(bootstrap);
+
         JassApi.TriggerAddAction(bootstrap, () =>
         {
-            var keyTrigger = JassApi.CreateTrigger();
-            if (keyTrigger.Handle == 0)
-            {
-                Console.WriteLine("[War3Frame] 创建按键 trigger 失败（0 句柄），跳过按键注册");
+            if (TryCreateTrigger("按键") is not { } keyTrigger)
                 return;
-            }
-            HandleHelper.HandleAdd(keyTrigger);
+
             var downName = War3.GetOrCreateNamedCodeName(KeyDownCallback);
             var upName = War3.GetOrCreateNamedCodeName(KeyUpCallback);
             if (downName.Length == 0 || upName.Length == 0)

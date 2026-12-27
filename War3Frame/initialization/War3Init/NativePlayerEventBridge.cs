@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Friflo.Engine.ECS;
 using War3Frame;
@@ -17,6 +18,7 @@ public static class NativePlayerEventBridge
 {
     // 保活：原生 trigger 无 ECS 引用，防止被 GC 回收导致事件失效。
     private static readonly List<JTrigger> _triggers = new();
+    private static bool _unavailableWarned;
 
     /// <summary>注册全部玩家单位事件桥（须在玩家创建后调用一次）。</summary>
     public static void Initialize()
@@ -33,9 +35,13 @@ public static class NativePlayerEventBridge
     private static void RegisterPlayerUnitAttacked(JPlayer player)
     {
         var trigger = JassApi.CreateTrigger();
-        HandleHelper.HandleAdd(trigger);
+        if (trigger.Handle == 0)
+        {
+            WarnUnavailable();
+            return;
+        }
 
-        var condition = JassApi.Condition(() =>
+        Action onAttack = () =>
         {
             var attackerNative = JassApi.GetAttacker();
             var targetNative = JassApi.GetTriggerUnit();
@@ -64,11 +70,29 @@ public static class NativePlayerEventBridge
                     source = attacker,
                     target = target
                 });
-        });
+        };
 
+        var condition = JassApi.Condition(onAttack);
+        if (condition.Handle == 0)
+        {
+            WarnUnavailable();
+            JassApi.DestroyTrigger(trigger);
+            return;
+        }
+
+        HandleHelper.HandleAdd(trigger);
         JassApi.TriggerAddCondition(trigger, condition);
         JassApi.TriggerRegisterPlayerUnitEvent(trigger, player,
             Blizzard.EVENT_PLAYER_UNIT_ATTACKED, null);
         _triggers.Add(trigger);
+    }
+
+    /// <summary>原生创建失败时只输出一次诊断，避免每个玩家重复刷屏。</summary>
+    private static void WarnUnavailable()
+    {
+        if (_unavailableWarned)
+            return;
+        _unavailableWarned = true;
+        Console.WriteLine("[War3Frame] 创建玩家单位事件 trigger/condition 失败（0 句柄），已跳过事件桥");
     }
 }

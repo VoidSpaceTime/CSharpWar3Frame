@@ -87,10 +87,15 @@ public static class War3NativeBootstrap
         var timerStart = War3.GetNativeFunction("TimerStart");
         var destroyTimer = War3.GetNativeFunction("DestroyTimer");
         var syncTimer = War3.CallNative<int>(createTimer);
+        if (syncTimer == 0)
+            throw new InvalidOperationException("创建同步计时器失败（0 句柄）");
+
         var asyncTimer = 0;
         try
         {
             asyncTimer = War3.CallNative<int>(createTimer);
+            if (asyncTimer == 0)
+                throw new InvalidOperationException("创建异步计时器失败（0 句柄）");
             War3.CallNative<int>(timerStart, syncTimer, syncRate, true,
                 () => syncTick(new UpdateTick(syncRate, Game.TimeSpan)));
             War3.CallNative<int>(timerStart, asyncTimer, asyncRate, true, () => asyncTick(asyncRate));
@@ -112,6 +117,8 @@ public static class War3NativeBootstrap
     {
         var createTimer = War3.GetNativeFunction("CreateTimer");
         var timer = War3.CallNative<int>(createTimer);
+        if (timer == 0)
+            throw new InvalidOperationException("创建周期计时器失败（0 句柄）");
 
         var timerStart = War3.GetNativeFunction("TimerStart");
         War3.CallNative<int>(timerStart, timer, tickRate, true, onTick);

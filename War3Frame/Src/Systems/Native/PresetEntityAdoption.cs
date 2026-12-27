@@ -21,18 +21,31 @@ public static class PresetEntityAdoption
     {
         // GetWorldBounds 覆盖地图边界外摆放；GetPlayableMapRect 会漏掉边界外预置物。
         var world = JassApi.GetWorldBounds();
-        var group = JassApi.CreateGroup();
+        if (world.Handle == 0)
+        {
+            Console.WriteLine("[War3Frame] 获取世界边界失败（0 句柄），跳过预置实体登记");
+            return;
+        }
 
-        // 枚举回调内只读取句柄，不做创建/销毁/订阅；枚举结束后统一销毁工具句柄。
+        var group = JassApi.CreateGroup();
         var units = new List<JUnit>();
-        JassApi.GroupEnumUnitsInRect(group, world, NoFilter);
-        JassApi.ForGroup(group, () => units.Add(JassApi.GetEnumUnit()));
+        if (group.Handle != 0)
+        {
+            // 枚举回调内只读取句柄，不做创建/销毁/订阅；枚举结束后统一销毁工具句柄。
+            JassApi.GroupEnumUnitsInRect(group, world, NoFilter);
+            JassApi.ForGroup(group, () => units.Add(JassApi.GetEnumUnit()));
+        }
+        else
+        {
+            Console.WriteLine("[War3Frame] 创建预置单位枚举组失败（0 句柄），跳过预置单位登记");
+        }
 
         var destructables = new List<JDestructable>();
         JassApi.EnumDestructablesInRect(world, NoFilter, () => destructables.Add(JassApi.GetEnumDestructable()));
 
-        // 枚举工具句柄就地销毁，不登记反查表。
-        JassApi.DestroyGroup(group);
+        // 枚举工具句柄就地销毁，不登记反查表；只在句柄非 0 时销毁。
+        if (group.Handle != 0)
+            JassApi.DestroyGroup(group);
         JassApi.RemoveRect(world);
 
         AdoptHandles(store, units, destructables);

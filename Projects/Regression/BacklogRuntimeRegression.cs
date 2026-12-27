@@ -60,6 +60,8 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "UI-key-polling-without-native", UiKeyPollingWithoutNative));
         tests.Add(new(Group, "SYNC-decode-validation", SyncDecodeValidation));
         tests.Add(new(Group, "SYNC-malformed-message-dropped", SyncMalformedMessageDropped));
+        tests.Add(new(Group, "NATIVE-zero-handle-creation-paths", NativeZeroHandleCreationPaths));
+        tests.Add(new(Group, "SYNC-register-after-trigger-failure", SyncRegisterAfterTriggerFailure));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -1338,6 +1340,68 @@ internal static class BacklogRuntimeRegression
         {
             SyncHelper.Unregister("sync:message-shape");
             SyncHelper.Unregister("sync:message-shape-q");
+            SyncHelper.ResetForTests();
+        }
+    }
+
+    /// <summary>原生创建路径的 0 句柄防护：UI 输入、事件桥、同步初始化、预置枚举、计时器均存在跳过/降级/抛异常分支。</summary>
+    private static void NativeZeroHandleCreationPaths()
+    {
+        var ui = CompilationTest.Read("War3Frame/Src/Core/UI/UIInput.cs");
+        Check.That(ui.Contains("private static JTrigger? TryCreateTrigger(string label)")
+            && ui.Contains("if (trigger.Handle != 0)")
+            && ui.Contains("trigger 失败（0 句柄），已跳过"),
+            "UIInput skips input trigger registration when CreateTrigger returns 0");
+
+        var bridge = CompilationTest.Read("War3Frame/initialization/War3Init/NativePlayerEventBridge.cs");
+        Check.That(bridge.Contains("if (trigger.Handle == 0)")
+            && bridge.Contains("if (condition.Handle == 0)")
+            && bridge.Contains("JassApi.DestroyTrigger(trigger)"),
+            "event bridge skips registration when trigger or condition handle is 0");
+
+        var sync = CompilationTest.Read("War3Frame/Src/Core/Sync/SyncHelper.cs");
+        Check.That(sync.Contains("if (_syncTrigger.Handle == 0)")
+            && sync.Contains("if (UIRuntime.NativeReady && !_initialized)"),
+            "sync initialize degrades to local handlers when trigger handle is 0");
+
+        var adoption = CompilationTest.Read("War3Frame/Src/Systems/Native/PresetEntityAdoption.cs");
+        Check.That(adoption.Contains("if (world.Handle == 0)")
+            && adoption.Contains("if (group.Handle != 0)")
+            && adoption.Contains("Console.WriteLine(\"[War3Frame] 获取世界边界失败（0 句柄）"),
+            "preset adoption skips world/group enumeration and destruction for 0 handles");
+
+        var bootstrap = CompilationTest.Read("War3Frame/Src/Systems/Native/War3NativeBootstrap.cs");
+        Check.That(bootstrap.Contains("if (syncTimer == 0)")
+            && bootstrap.Contains("if (asyncTimer == 0)")
+            && bootstrap.Contains("if (timer == 0)"),
+            "timer bootstrap rejects 0 handles instead of calling TimerStart");
+    }
+
+    /// <summary>同步 trigger 创建失败并降级后，Register 仍可登记本地处理器并 Dispatch。</summary>
+    private static void SyncRegisterAfterTriggerFailure()
+    {
+        var triggerField = typeof(SyncHelper).GetField("_syncTrigger", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var initializedField = typeof(SyncHelper).GetField("_initialized", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var originalTrigger = triggerField.GetValue(null);
+        var originalInitialized = (bool)initializedField.GetValue(null)!;
+        var previousNative = UIRuntime.NativeReady;
+        try
+        {
+            triggerField.SetValue(null, null);
+            initializedField.SetValue(null, true);
+            UIRuntime.NativeReady = true;
+
+            var called = false;
+            SyncHelper.Register("sync:zero-trigger", (_, _) => called = true);
+            SyncHelper.Dispatch("sync:zero-trigger", "ok", null);
+            Check.That(called, "local handler still registers and dispatches when sync trigger is unavailable");
+        }
+        finally
+        {
+            SyncHelper.Unregister("sync:zero-trigger");
+            triggerField.SetValue(null, originalTrigger);
+            initializedField.SetValue(null, originalInitialized);
+            UIRuntime.NativeReady = previousNative;
             SyncHelper.ResetForTests();
         }
     }
