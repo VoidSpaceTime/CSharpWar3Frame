@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 ## 已知限制
 
 - 仅支持 War3 1.27a（KKWE/YDWE）；其他版本/平台未验证；`slk` 打包模式不可用（统一 `obj`）。
-- 无持久化/存档系统；热更新（`frame-hot-reload`）仅设计未实现。
+- 无持久化/存档系统；热更新方向已取消（2026-12-28），不实现运行时载荷替换（设计记录归档保留）。
 - 原生事件注册依赖 JASS trigger action 执行上下文；若宿主不执行 bootstrap action，键盘/指针事件会静默不注册（键码/0 句柄/空函数名有诊断）。
 - 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证，手动拖边框 resize 建议在目标地图环境再确认。
 - 当前联机验证只覆盖同步探针（键盘→同步→双端收包）；移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针尚未扩展；真实多客户端延迟/丢包/长时间锁步未验证。
@@ -105,7 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - [x] SDK 性能基线：`perf` 五场景已测量（见 `openspec/changes/archive/2026-12-28-add-performance-baseline/summary.md`）
 - [ ] 移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针
 - [ ] 手动拖拽窗口边框 resize 复测、多客户端真实网络/长时间锁步验证
-- [ ] `frame-hot-reload` 等长期设计项最终去留裁决
+- [x] `frame-hot-reload` 最终裁决（2026-12-28）：取消热更新方向，不实施；设计记录归档
 
 ## 文档索引
 
