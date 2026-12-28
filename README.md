@@ -89,8 +89,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - 仅支持 War3 1.27a（KKWE/YDWE）；其他版本/平台未验证；`slk` 打包模式不可用（统一 `obj`）。
 - 无持久化/存档系统；热更新方向已取消（2026-12-28），不实现运行时载荷替换（设计记录归档保留）。
 - 原生事件注册依赖 JASS trigger action 执行上下文；若宿主不执行 bootstrap action，键盘/指针事件会静默不注册（键码/0 句柄/空函数名有诊断）。
-- 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证。KKWE 下手动拖边框/最大化不触发 `DzTriggerRegisterWindowResizeEvent`，按已接受限制记录：需要动态重排时可在合适时机调用 `UIAdaptive.RefreshFromNative()`，不依赖原生 resize 事件。
-- 联机验证已覆盖完整玩法同步探针（键盘/移动/施法/伤害/物品/UI）与 60 秒自动 soak；真实 WAN 延迟/丢包与跨平台网络环境仍未验证（本机 LAN 不可模拟）。
+- 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证。KKWE 下手动拖边框/最大化不触发 `DzTriggerRegisterWindowResizeEvent`，用户确认（2026-12-28）不需要该路径并跳过复测；需要动态重排时可在合适时机调用 `UIAdaptive.RefreshFromNative()`，不依赖原生 resize 事件。
+- 联机验证已覆盖完整玩法同步探针（键盘/移动/施法/伤害/物品/UI）与 60 秒自动 soak；真实 WAN 延迟/丢包与跨平台网络环境用户确认（2026-12-28）暂不验证（本机 LAN 不可模拟）。
 - 性能基线为 SDK 微基准，不含原生渲染/网络耗时，且受本机负载影响。
 - 未做多人同图完整玩法与真实网络环境回归；键盘/鼠标输入依赖客户端焦点状态（失焦暂停/聊天框过滤）。
 - 文档中的路径/资源（`Vendor/assets`、`.temp`、`C:/Games/xlik/assets`）为机器相关，不入库。
@@ -105,8 +105,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - [x] 双客户端 LAN 60 秒自动 soak：每秒一拍共 60 条动作，两端 digest 序列与 60 条 `MPV-STATE` 一致，发送端 `SOAK-DONE`
 - [x] 原生具名回调生命周期修复（`fix-native-callback-lifetime`）：等待 35 秒后键盘/鼠标事件仍触发
 - [x] SDK 性能基线：`perf` 五场景已测量（见 `openspec/changes/archive/2026-12-28-add-performance-baseline/summary.md`）
-- [ ] 真实 WAN 延迟/丢包/长时间锁步验证（本机 LAN 不可模拟）
-- [x] 手动拖拽窗口边框 resize 复测：KKWE 不触发原生 resize 事件，作为已接受限制记录；程序化 resize 验证通过
+- [x] 真实 WAN 延迟/丢包/长时间锁步验证：用户确认（2026-12-28）跳过，暂不验证
+- [x] 手动拖拽窗口边框 resize：用户确认（2026-12-28）没必要并跳过；KKWE 不触发原生 resize 事件，程序化 resize 验证通过
 - [x] `frame-hot-reload` 最终裁决（2026-12-28）：取消热更新方向，不实施；设计记录归档
 
 ## 文档索引
