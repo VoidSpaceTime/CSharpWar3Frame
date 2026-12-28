@@ -66,6 +66,8 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "TARGET-caster-excluded-unless-self", TargetCasterExcludedUnlessSelf));
         tests.Add(new(Group, "JASS-named-function-name-buffer-persistent", NamedFunctionNameBufferPersistent));
         tests.Add(new(Group, "NATIVE-persistent-string-registration", PersistentStringRegistration));
+        tests.Add(new(Group, "HOTKEY-command-binding", HotkeyCommandBinding));
+        tests.Add(new(Group, "HOTKEY-customize-and-capture", HotkeyCustomizeAndCapture));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -92,6 +94,209 @@ internal static class BacklogRuntimeRegression
         var source = CompilationTest.Read("War3Frame/Library/Api/DzApi.cs");
         Check.That(source.Contains("GetPersistentNativeString(func)") && source.Contains("GetPersistentNativeString(prefix)"),
             "native event registration strings are passed as persistent native strings");
+    }
+
+    /// <summary>快捷键命令：本地单次触发、按住去重、远程过滤、未知命令忽略与非法注册校验。</summary>
+    private static void HotkeyCommandBinding()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UISyncBridge.Reset();
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        HotkeyHelper.ResetForTests();
+        var panel = new UIFrame(0);
+        UIInput.Root = panel;
+        try
+        {
+            var received = new List<HotkeyCommandContext>();
+            HotkeyHelper.Register(UIKey.A, 101, ctx => received.Add(ctx));
+            Check.That(Throws<ArgumentOutOfRangeException>(() => HotkeyHelper.Register(UIKey.B, 0, _ => { })),
+                "non-positive commandId is rejected");
+            Check.That(Throws<InvalidOperationException>(() => HotkeyHelper.Register(UIKey.B, 101, _ => { })),
+                "duplicate commandId is rejected");
+            Check.That(Throws<InvalidOperationException>(() => HotkeyHelper.Register(UIKey.A, 102, _ => { })),
+                "duplicate default key is rejected");
+            Check.That(Throws<ArgumentNullException>(() => HotkeyHelper.Register(UIKey.B, 103, null!)),
+                "null handler is rejected");
+
+            var store = new EntityStore();
+            var root = new SystemRoot(store);
+            root.Add(new UISyncResolveSystem());
+
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.1f));
+            UIInput.Pump(0.1f);
+            // 无 KeyUp 的重复 KeyDown 不重复发送
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.2f));
+            UIInput.Pump(0.2f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 1 && received[0].CommandId == 101 && received[0].SenderPlayerId == 0,
+                "local keydown dispatches one synced command with sender/command context");
+            Check.That(store.Query<UISyncRequest>().Count == 0, "command request is consumed");
+
+            // 远程玩家按键被 UIInput 过滤；释放后再次按下可重新触发
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.A, time: 0.3f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 1, key: (int)UIKey.A, time: 0.35f));
+            UIInput.Pump(0.35f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 1, "remote player key is ignored");
+
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.4f));
+            UIInput.Pump(0.4f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 2 && received[1].CommandId == 101, "keydown after keyup triggers again");
+
+            // 未知命令：忽略并隔离
+            UISyncBridge.Send(HotkeyHelper.SyncPrefix,
+                SyncHelper.Encode("hotkey", SyncHelper.EncodeInt(0), SyncHelper.EncodeInt(999)));
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 2, "unknown command id is ignored");
+
+            Check.That(HotkeyHelper.Unregister(101), "unregister removes command");
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.A, time: 0.5f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.6f));
+            UIInput.Pump(0.6f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 2, "unregistered command no longer triggers");
+        }
+        finally
+        {
+            HotkeyHelper.ResetForTests();
+            UISyncBridge.Reset();
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    /// <summary>快捷键自定义：修饰键组合、改键冲突策略、恢复默认、快照往返与游戏内捕获。</summary>
+    private static void HotkeyCustomizeAndCapture()
+    {
+        var previousNative = UIRuntime.NativeReady;
+        UIRuntime.NativeReady = false;
+        UISyncBridge.Reset();
+        UIInputQueue.Reset();
+        UIInput.ResetDispatch();
+        UIHitRegistry.Reset();
+        HotkeyHelper.ResetForTests();
+        var panel = new UIFrame(0);
+        UIInput.Root = panel;
+        try
+        {
+            var received = new List<HotkeyCommandContext>();
+            HotkeyHelper.Register(UIKey.A, 201, ctx => received.Add(ctx));
+            HotkeyHelper.Register(new HotkeyKey(UIKey.A, HotkeyModifiers.Control), 202, ctx => received.Add(ctx));
+            HotkeyHelper.Register(UIKey.B, 203, ctx => received.Add(ctx));
+
+            var store = new EntityStore();
+            var root = new SystemRoot(store);
+            root.Add(new UISyncResolveSystem());
+
+            // Ctrl+A 与 A 区分
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Control, time: 0.1f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.A, time: 0.12f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.A, time: 0.14f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Control, time: 0.16f));
+            UIInput.Pump(0.2f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(received.Count == 1 && received[0].CommandId == 202,
+                "modifier combo dispatches distinct command");
+
+            // 改键 Reject / Swap
+            Check.That(!HotkeyHelper.Rebind(201, new HotkeyKey(UIKey.B), HotkeyConflictPolicy.Reject),
+                "reject policy refuses occupied key");
+            Check.That(HotkeyHelper.TryGetKey(201, out var key201) && key201 == new HotkeyKey(UIKey.A),
+                "reject policy leaves keys unchanged");
+            Check.That(HotkeyHelper.Rebind(201, new HotkeyKey(UIKey.B), HotkeyConflictPolicy.Swap),
+                "swap policy swaps keys");
+            Check.That(HotkeyHelper.TryGetKey(203, out var key203) && key203 == new HotkeyKey(UIKey.A),
+                "swapped command receives old key");
+            Check.That(HotkeyHelper.Rebind(201, new HotkeyKey(UIKey.E)),
+                "rebind to free key succeeds");
+            Check.That(HotkeyHelper.TryGetCommand(new HotkeyKey(UIKey.E), out var mappedId) && mappedId == 201,
+                "new key maps to command");
+
+            // 快照导出 -> 恢复默认 -> 导入恢复
+            var snapshot = HotkeyHelper.ExportKeymap();
+            HotkeyHelper.ResetAllKeymaps();
+            Check.That(HotkeyHelper.TryGetKey(201, out var resetKey) && resetKey == new HotkeyKey(UIKey.A),
+                "reset all restores default key");
+            Check.That(HotkeyHelper.ImportKeymap(snapshot) >= 3, "import applies snapshot entries");
+            Check.That(HotkeyHelper.TryGetKey(201, out var imported201) && imported201 == new HotkeyKey(UIKey.E),
+                "import restores customized key");
+            Check.That(HotkeyHelper.ImportKeymap("hky1;999=0:69;") == 0, "unknown command entries are ignored");
+            Check.That(Throws<ArgumentException>(() => HotkeyHelper.ImportKeymap("")),
+                "empty snapshot is rejected");
+
+            // 捕获：暂停派发，捕获组合键；单独 Esc 取消
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.A, time: 0.3f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Shift, time: 0.32f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.F, time: 0.34f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.F, time: 0.36f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Shift, time: 0.38f));
+            UIInput.Pump(0.4f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+
+            HotkeyKey? captured = null;
+            var cancelCount = 0;
+            HotkeyHelper.BeginCapture(k => captured = k, () => cancelCount++);
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Shift, time: 0.5f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Q, time: 0.52f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Q, time: 0.54f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Shift, time: 0.56f));
+            UIInput.Pump(0.6f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(captured == new HotkeyKey(UIKey.Q, HotkeyModifiers.Shift),
+                "capture records modifier combo and suppresses normal dispatch");
+            Check.That(received.Count == 1, "capture key does not send command");
+
+            HotkeyHelper.BeginCapture(_ => { }, () => cancelCount++);
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyDown, 0, 0, 0, key: (int)UIKey.Escape, time: 0.7f));
+            UIInputQueue.Enqueue(new UIRawInput(UIRawKind.KeyUp, 0, 0, 0, key: (int)UIKey.Escape, time: 0.72f));
+            UIInput.Pump(0.8f);
+            UISyncBridge.Flush(store);
+            root.Update(new UpdateTick(.01f, .01f));
+            Check.That(cancelCount == 1, "Esc cancels capture and invokes cancel callback");
+            Check.That(received.Count == 1, "Esc during capture sends no command");
+        }
+        finally
+        {
+            HotkeyHelper.ResetForTests();
+            UISyncBridge.Reset();
+            panel.Destroy();
+            UIInput.ResetDispatch();
+            UIInputQueue.Reset();
+            UIHitRegistry.Reset();
+            UIRuntime.NativeReady = previousNative;
+        }
+    }
+
+    private static bool Throws<TException>(Action action) where TException : Exception
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (TException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void PendingTaskCancelledByCastMove()

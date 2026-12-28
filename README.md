@@ -82,6 +82,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - Sync/Async：Sync tick 用 `Game.TimeSpan`，Async tick 用 `Game.AsyncTime`；Async 修改同步状态只能经 `UISyncBridge.Send` / `AsyncHelper.Send` 提交队列；`GameContext` 守卫会拒绝直接访问 `Game.Store`/`SyncHelper` 等。
 - 同步传输：外层 `||` 批量、内层 `|` 字段；单条消息禁止空字段/空串；每前缀 0.07s 限流、512 字符/64 条上限；入站畸形消息丢弃并记录；`SyncHelper.TryDecode*` 非抛异常。
 - UI 输入：键盘与指针/移动/滚轮/缩放事件均通过真实 trigger + 字符串函数名版原生 API（`DzTriggerRegisterKeyEvent` / `MouseEvent` / `MouseMoveEvent` / `MouseWheelEvent` / `WindowResizeEvent`）注册，具名 JASS 回调，`sync=false`；回调只入队，Async tick `UIInput.Pump` 派发、`UIInput.ProjectAll` 投影。
+- 快捷键命令：`HotkeyHelper.Register(new HotkeyKey(UIKey.Q, HotkeyModifiers.Control), commandId, ctx => ...)` 注册命令（所有客户端需注册相同 commandId）；本地按键只发送 `hky` 同步消息 `hotkey|player|commandId`，处理器在所有客户端同步 tick 执行；键位纯本地，`Rebind(commandId, key, HotkeyConflictPolicy.Reject/Swap)`、`ResetKeymap/ResetAllKeymaps`、`TryGetKey/TryGetCommand`、`ExportKeymap/ImportKeymap`（快照由地图自行保存）、`BeginCapture/CancelCapture`（捕获组合键，单独 Esc 取消）、`ResetModifiers`（清理失焦残留修饰键）。
 - 构建：统一 `obj` 打包；发布路径支持含空格/分号/逗号/百分号；非 ASCII 构建目录使用 8.3 短路径（不可用时回退原路径）；`callback` 模块路径由 `NativePath.Shorten` 处理。
 
 ## 已知限制
