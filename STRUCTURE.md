@@ -4,186 +4,199 @@
 
 ```
 CSharpWar3Frame/
-├── CSharpWar3Frame.slnx      # Solution file (.slnx XML, groups Core/Projects/War3Builder)
+├── CSharpWar3Frame.slnx      # Solution file (.slnx XML)
 ├── AGENTS.md                 # Repo governance: OpenSpec design→review→implement→test→summarize→commit
-├── GAMEPROCESSOR_REFACTOR.md # ⚠️ DEPRECATED — describes an abandoned refactor, not current code
-├── CSharpWar3Frame/          # CLI tool (console exe): run/we/new/multi verbs
+├── README.md                 # 自用快速上手 / 环境 / 验证 / 已知限制
+├── ARCHITECTURE.md           # 架构分层、数据流与关键抽象
+├── STRUCTURE.md              # 本文件：目录结构与代码位置
+├── GAMEPROCESSOR_REFACTOR.md # ⚠️ DEPRECATED — abandoned refactor notes, not current code
+├── CSharpWar3Frame/          # CLI tool (console exe): run / we / new / multi verbs
 ├── FrameBuild/               # War3FrameBuild library: build orchestration, commands, templates
 ├── War3Frame/                # Runtime framework: ECS runtime, native interop, authoring surface
-├── War3Frame.Generator/      # Roslyn source generators: system + template registration
+├── War3Frame.Generator/      # Roslyn source generators: system / template / schema registration
 ├── BridgeToJIT/              # C++/CLI host DLL for the JIT payload run path
 ├── FastMDX/                  # MDX/MDL model parser library
 ├── ModelFormat/              # Standalone console: model texture extraction/normalization
-├── Projects/                 # Per-map payload projects (class libraries → payload DLL)
+├── Projects/                 # Payload projects and SDK regression host
 │   ├── demo/                 # Demo project template (source for `new <name>`)
-│   └── test/                 # Test project: framework validation scenario
-├── War3Frame.Tests/          # Stale directory — build artifacts only, no .csproj, not in solution
-├── Vendor/                   # Third-party tools: w3x2lni (map packer), we (World Editor / YDWE)
-├── openspec/                 # OpenSpec governance: proposals, specs, templates, archive
+│   ├── test/                 # Client validation project (AssemblyName=project)
+│   └── Regression/           # SDK/构建回归宿主（generator / correctness / build / runtime / existing）
+├── eng/                      # Local CI scripts (`eng/ci.ps1`)
+├── .github/workflows/        # GitHub Actions (`ci.yml` runs generator/correctness/build)
+├── openspec/                 # OpenSpec governance: proposals, specs, archive
+├── Vendor/                   # Third-party tools: w3x2lni, we (World Editor / YDWE / KKWE)
 ├── .temp/                    # Build scratch (git-ignored)
-├── .codegraph/ .codex/ .cortexkit/ .claude/ .omo/ .opencode/ .sisyphus/ .idea/ .vs/ .vscode/
-│                             # Tooling/IDE state (not part of the build)
+└── tooling/IDE dirs          # .codegraph .codex .cortexkit .claude .omo .opencode .sisyphus .idea .vs .vscode
 ```
 
 ## Directory Purposes
 
 **`CSharpWar3Frame/`:**
-- Purpose: CLI entry point that parses `run <name>`, `we <name>`, `new <name>`, `multi [n]` and drives the build pipeline.
+- Purpose: CLI entry point parsing `run <name>`, `we <name>`, `new <name>`, `multi [count]`.
 - Contains: `Program.cs`, console project file, `Properties/Resources.resx`.
-- Key files: `CSharpWar3Frame/Program.cs`, `CSharpWar3Frame/CSharpWar3FrameConsole.csproj`
+- Key files: `CSharpWar3Frame/Program.cs`, `CSharpWar3Frame/CSharpWar3FrameConsole.csproj`.
 
 **`FrameBuild/`:**
-- Purpose: Build orchestration library (`War3FrameBuild`): project creation, w3x sync, payload publish, map packing, War3/WE launch.
-- Contains: Partial `CommandManager` commands, `ConfigPath`, Serilog/YAML bootstrap, scaffold templates under `Template/`.
-- Key files: `FrameBuild/CommandManager/CommandManager.cs`, `FrameBuild/CommandManager/Run.cs`, `FrameBuild/CommandManager/AssetsBuild.cs`, `FrameBuild/ApplicationBuilderExtensions.cs`, `FrameBuild/ConfigPath.cs`, `FrameBuild/War3FrameBuild.csproj`
+- Purpose: Build orchestration library (`War3FrameBuild`): project creation, w3x sync, payload publish, map packing, War3/WE launch, process execution.
+- Contains: partial `CommandManager` commands (`Run`, `WE`, `New`, `AssetsBuild`, `SyncW3xFile`), `Execution/` (`ProcessRunner`, `BuildWorkspace`, `ContentHasher`, `WeMarker`, `ClientProcessProbe`), `Extension/` (`NativePath` 8.3 短路径等), `Template/` scaffolds.
+- Key files: `FrameBuild/CommandManager/Run.cs`, `FrameBuild/Execution/ProcessRunner.cs`, `FrameBuild/Execution/BuildWorkspace.cs`, `FrameBuild/ApplicationBuilderExtensions.cs`, `FrameBuild/ConfigPath.cs`.
 
 **`War3Frame/`:**
-- Purpose: The runtime framework — ECS store/root, War3 native interop facade, typed API wrappers, components, systems, helpers, template registry.
+- Purpose: Runtime framework — ECS store/root, native interop facade, components, systems, helpers, template registries, sync/UI core.
 - Contains: `initialization/`, `Library/`, `Src/`, `Docs/`, `Properties/`.
-- Key files: `War3Frame/initialization/ECSInit.cs`, `War3Frame/initialization/War3Init.cs`, `War3Frame/War3Frame.csproj`
+- Key files: `War3Frame/initialization/ECSInit.cs`, `War3Frame/initialization/War3Init.cs`, `War3Frame/War3Frame.csproj`.
 
 **`War3Frame/Library/JassVM/`:**
-- Purpose: The `War3` static facade — Jass VM memory access, native function table, cdecl marshalling, console allocation, version detection.
-- Contains: `JassVM.cs`, `Native.cs`, `Console.cs`, `TypeVersion.cs`, `War3Helpers.cs`, `Storm.cs`.
-- Key files: `War3Frame/Library/JassVM/Native.cs`, `War3Frame/Library/JassVM/TypeVersion.cs`
+- Purpose: `War3` static facade — Jass VM memory access, native function table, cdecl marshalling, console allocation, version detection, named JASS callback cache.
+- Contains: `JassVM.cs`, `Native.cs`, `FastcallThunk.cs`, `Console.cs`, `TypeVersion.cs`, `War3Helpers.cs`, `Storm.cs`.
+- Key files: `War3Frame/Library/JassVM/Native.cs` (`CallNative`, `CreateNativeCode`, `GetOrCreateNamedCodeName`), `War3Frame/Library/JassVM/JassVM.cs`.
 
 **`War3Frame/Library/Api/`:**
 - Purpose: Typed static wrappers over War3 native functions.
-- Contains: `JassApi.cs` (~11k lines), `DzApi.cs`, `KKApi.cs`, `KKPRApi.cs`, `YDApi.cs`, `Blizzard.cs` (constants), `JassType.cs`, `Extension.cs`.
-- Key files: `War3Frame/Library/Api/JassApi.cs`, `War3Frame/Library/Api/DzApi.cs`
+- Contains: `JassApi.cs`, `DzApi.cs`, `KKApi.cs`, `KKPRApi.cs`, `YDApi.cs`, `Blizzard.cs`, `JassType.cs`, `Extension.cs`.
+- Key files: `War3Frame/Library/Api/JassApi.cs`, `War3Frame/Library/Api/DzApi.cs`.
 
 **`War3Frame/Src/Components/`:**
-- Purpose: Friflo ECS components, tags, link components, relations, and enums — the semantic truth model.
-- Contains: Domain subfolders (`Ability/`, `Attribute/`, `Unit/`, `AbilityEffectExtend/`, `Item/`) plus root-level component files (`Item.cs`, `MoveCommand.cs`, `Effects.cs`, `Buff.cs`, `Damage.cs`, `Combat.cs`, `CastState.cs`, `Time.cs`, `Player.cs`, `Settlement.cs`, `LevelExperience.cs`, `ItemUse.cs`, `UnitItemAuthoringSpec.cs`).
-- Key files: `War3Frame/Src/Components/Unit/Units.cs`, `War3Frame/Src/Components/Attribute/Attribute.cs`, `War3Frame/Src/Components/MoveCommand.cs`, `War3Frame/Src/Components/Ability/Ability.cs`
+- Purpose: Friflo ECS components, tags, link components, relations, enums — semantic truth model.
+- Contains: domain subfolders (`Ability/`, `Attribute/`, `Unit/`, `Item/`) plus root files (`Item.cs`, `MoveCommand.cs`, `Effects.cs`, `Buff.cs`, `Damage.cs`, `CastState.cs`, `Time.cs`, `Player.cs`, `Settlement.cs`, `LevelExperience.cs`, `AuraDomain.cs`, `Combat.cs`).
+- Key files: `War3Frame/Src/Components/Unit/Units.cs`, `War3Frame/Src/Components/Attribute/Attribute.cs`, `War3Frame/Src/Components/MoveCommand.cs`, `War3Frame/Src/Components/Ability/Ability.cs`.
 
 **`War3Frame/Src/Systems/`:**
-- Purpose: ECS systems that advance state and emit requests/outcomes. All systems carry `[SystemRegister(...)]`.
-- Contains: Domain subfolders (`Ability/`, `Attribute/`, `Item/`, `Native/`, `Time/`, `Unit/`) plus root-level systems (`AuraSystem.cs`, `BuffSystem.cs`, `EffectRuntimeSystem.cs`, `LevelExperienceSystem.cs`, `SpatialGridSystem.cs`, `TimedSystemRoot.cs`, `SystemRegisterAttribute.cs`).
-- Key files: `War3Frame/Src/Systems/TimedSystemRoot.cs`, `War3Frame/Src/Systems/SystemRegisterAttribute.cs`, `War3Frame/Src/Systems/Ability/CastingSystem.cs`, `War3Frame/Src/Systems/Ability/AbilityEffectSystems.cs`, `War3Frame/Src/Systems/Unit/MoveSystem.cs`, `War3Frame/Src/Systems/Native/UnitNativeSystem.cs`
+- Purpose: ECS systems advancing state and emitting requests/outcomes. All systems carry `[SystemRegister(...)]`.
+- Contains: domain subfolders (`Ability/`, `Attribute/`, `Item/`, `Native/`, `Time/`, `Unit/`) plus root systems (`AuraSystem.cs`, `BuffSystem.cs`, `EffectRuntimeSystem.cs`, `LevelExperienceSystem.cs`, `SpatialGridSystem.cs`, `SyncFlushSystem.cs`, `TimedSystemRoot.cs`, `SystemRegisterAttribute.cs`).
+- Key files: `War3Frame/Src/Systems/TimedSystemRoot.cs`, `War3Frame/Src/Systems/Ability/CastingSystem.cs`, `War3Frame/Src/Systems/Unit/MoveSystem.cs`, `War3Frame/Src/Systems/Native/UnitNativeSystem.cs`.
 
 **`War3Frame/Src/Systems/Native/`:**
-- Purpose: The only layer allowed to execute War3 native side effects (per the native-call layering rules).
-- Contains: `UnitCreateNativeSystem.cs`, `UnitNativeSystem.cs`, `UnitNativeSyncRegistry.cs`, `UnitRemoveNativeSystem.cs`, `UnitMoveNativeSystem.cs`, `ItemCreateNativeSystem.cs`, `PlayerNativeSystem.cs`, `EffectNativeSystem.cs`, `War3NativeBootstrap.cs`.
-- Key files: `War3Frame/Src/Systems/Native/War3NativeBootstrap.cs`, `War3Frame/Src/Systems/Native/UnitNativeSyncRegistry.cs`
+- Purpose: The only layer allowed to execute War3 native side effects (native-call layering rules).
+- Contains: `UnitCreateNativeSystem.cs`, `UnitNativeSystem.cs`, `UnitNativeState.cs`, `UnitNativeSyncRegistry.cs`, `UnitRemoveNativeSystem.cs`, `UnitMoveNativeSystem.cs`, `UnitRebornNativeSystem.cs`, `UnitNativeRequestSystems.cs`, `ItemCreateNativeSystem.cs`, `EffectNativeSystem.cs`, `PlayerNativeSystem.cs`, `PresetEntityAdoption.cs`, `War3NativeBootstrap.cs`.
+- Key files: `UnitNativeSyncRegistry.cs`, `UnitNativeState.cs`, `War3NativeBootstrap.cs`.
 
 **`War3Frame/Src/Helpers/`:**
-- Purpose: OOP authoring and workflow helpers — write ECS intent (components/requests), do not own long-lived native semantics.
-- Contains: `AbilityHelper*.cs`, `AbilitySpecBuilder.cs`, `AttributeHelper.cs`, `AuraHelper.cs`, `BuffHelper.cs`, `ControlHelper.cs`, `EffectHelper.cs`, `EffectChainBuilder.cs`, `EffectFormulaRegistry.cs`, `GroupHelper.cs`, `ItemHelper.cs`, `ItemCompanionAbilityHelper.cs`, `ItemSpecBuilder.cs`, `ModifyHelper.cs`, `PlayerHelper.cs`, `SpatialGrid.cs`, `TargetFilterRegistry.cs`, `TeamHelper.cs`, `UnitHelper.cs`, `UnitSpecBuilder.cs`, `FourCc.cs`, plus `Native/HandleRefHelper.cs`.
-- Key files: `War3Frame/Src/Helpers/EffectHelper.cs`, `War3Frame/Src/Helpers/AbilityHelper.cs`, `War3Frame/Src/Helpers/UnitSpecBuilder.cs`
+- Purpose: OOP authoring and workflow helpers — write ECS intent, do not own long-lived native semantics.
+- Contains: `AbilityHelper*.cs`, `AbilitySpecBuilder.cs`, `AttributeHelper.cs`, `AuraHelper.cs`, `AuraBinder.cs`, `BuffHelper.cs`, `ControlHelper.cs`, `EffectHelper.cs`, `EffectChainBuilder.cs`, `EffectFormulaRegistry.cs`, `GroupHelper.cs`, `ItemHelper.cs`, `ItemCompanionAbilityHelper.cs`, `ItemSpecBuilder.cs`, `ModifyHelper.cs`, `PlayerHelper.cs`, `SpatialGrid.cs`, `TargetFilterRegistry.cs`, `UnitHelper.cs`, `UnitSpecBuilder.cs`, `FourCc.cs`, `Trigger/*`, plus `Native/HandleRefHelper.cs`.
+- Key files: `EffectHelper.cs`, `UnitHelper.cs`, `UnitSpecBuilder.cs`, `GroupHelper.cs`.
 
 **`War3Frame/Src/TemplateInit/`:**
-- Purpose: Declarative template system — attributes, interfaces, and registries consumed by `UnitTemplateGenerator`.
-- Contains: `UnitTemplateAttribute.cs`, `AbilityTemplateAttribute.cs`, `ItemTemplateAttribute.cs`, `InlineItemAbilityTemplate.cs`.
-- Key files: `War3Frame/Src/TemplateInit/UnitTemplateAttribute.cs`, `War3Frame/Src/TemplateInit/AbilityTemplateAttribute.cs`
-
-**`War3Frame/Src/EntityRef/` and `War3Frame/Src/EntityExtension/`:**
-- Purpose: Typed `readonly struct` wrappers over `Entity` that limit the surface, plus extension methods to convert.
-- Contains: `UnitEntityRef.cs`, `AbilityEntityRef.cs`, `AbilityEntityExtensions.cs`.
-- Key files: `War3Frame/Src/EntityRef/UnitEntityRef.cs`
+- Purpose: Declarative template system — attributes, interfaces, registries consumed by `UnitTemplateGenerator`.
+- Contains: `UnitTemplateAttribute.cs` (`GeneratedTemplateRegistrationMarker` guard), `AbilityTemplateAttribute.cs`, `ItemTemplateAttribute.cs`, `InlineItemAbilityTemplate.cs`.
 
 **`War3Frame/Src/Core/`:**
 - Purpose: Cross-cutting runtime support.
-- Contains: `Sync/SyncHelper.cs` (DzSyncData lockstep sync with Base36 entity encoding), `Sync/AsyncHelper.cs`, `UI/FrameHelper.cs`, `UI/UIComponent.cs`, `UI/UIManager.cs`.
-- Key files: `War3Frame/Src/Core/Sync/SyncHelper.cs`
+- Contains:
+  - `Sync/`: `SyncHelper.cs` (prefix handlers, inbound queue, batch/rate-limited send, Base36 entity tokens, non-throwing decode), `AsyncHelper.cs`, `SyncBatch.cs` (`||`/`|` codec), `UISyncBridge.cs`.
+  - `UI/`: `UIInput.cs` (event-driven key + pointer/wheel/move/resize registration, Async tick pump, `IsKeyDown`), `UIInputQueue.cs`, `UIKey.cs`, `UIComponent.cs`, `UIContainer.cs`, `UIContext.cs`, `UIHitRegistry.cs`, `UILayout.cs`, `UIKit.cs`, `UILoader.cs`, `FrameHelper.cs`, `FrameEventRouter.cs`, `UIAdaptive.cs`, `UIAnchor.cs`, `UITheme.cs`, `UIPointer.cs`, `UILayer.cs`.
+- Key files: `War3Frame/Src/Core/Sync/SyncHelper.cs`, `War3Frame/Src/Core/UI/UIInput.cs`, `War3Frame/Src/Core/UI/UIComponent.cs`.
 
 **`War3Frame.Generator/`:**
-- Purpose: Compile-time code generation for system and template registration.
-- Contains: `SystemGenerator.cs`, `UnitTemplateGenerator.cs`.
-- Key files: `War3Frame.Generator/SystemGenerator.cs`, `War3Frame.Generator/UnitTemplateGenerator.cs`
+- Purpose: Compile-time registration code with Roslyn incremental pipelines (records, no whole `Compilation` in `RegisterSourceOutput`).
+- Contains: `SystemGenerator.cs` (`[SystemRegister]`, `[EventListenerSystem]` validation, `WFGEN003` etc.), `UnitTemplateGenerator.cs` (`Unit/Ability/Item` template registries), `SchemaRegistrationGenerator.cs` (`ProjectSchemaRegistration`).
+- Markers: `GeneratedSystemRegistrationMarker`, `GeneratedSchemaRegistrationMarker`, `GeneratedTemplateRegistrationMarker` guard missing-generator builds.
 
 **`BridgeToJIT/`:**
-- Purpose: C++/CLI (net10.0, Win32) host DLL that loads `project.dll` in an isolated `AssemblyLoadContext` and calls `War3Frame.Game.BridgeMain`.
+- Purpose: C++/CLI (net10.0, Win32) host DLL loading `project.dll` in an isolated `AssemblyLoadContext` and invoking `War3Frame.Game.BridgeMain`.
 - Contains: `BridgeEntry.cpp`, `dllmain.cpp`, `pch.h`, `framework.h`, `.vcxproj`.
-- Key files: `BridgeToJIT/BridgeEntry.cpp`
 
-**`FastMDX/`:**
-- Purpose: MDX/MDL model parsing library (blocks, geosets, materials, animations, save-back).
-- Contains: `src/Objects/*` (model object types), `src/Parsers/*`, `src/MDX.cs`, `src/DataStream.cs`, `src/DataTypes.cs`, `src/Tags.cs`.
-- Key files: `FastMDX/src/MDX.cs`
+**`FastMDX/` & `ModelFormat/`:**
+- Purpose: MDX/MDL parsing (including text MDL FormatVersion 800), model texture normalization CLI.
+- Contains: `FastMDX/src/**` (parsers, objects, MDX), `ModelFormat/Program.cs`.
 
-**`ModelFormat/`:**
-- Purpose: Standalone console that opens MDX/MDL files, rewrites texture references, and copies referenced textures next to the model.
-- Contains: `Program.cs`.
-- Key files: `ModelFormat/Program.cs`
+**`Projects/test/`:**
+- Purpose: Client validation payload (`AssemblyName=project`).
+- Contains: `Program.cs` (AOT `AotMain` + bridge `BridgeMain`), `Assets/*.cs`, `Scripts/Template/*` (`Unit.cs`, `Ability.cs`, `Item.cs`), `Scripts/Process/*` scenarios (attribute/cast/control/cost/damage/item/query/skill/trigger/UI/unit lifecycle), `GameplayVerticalSliceScenario.cs` (自动垂直切片), `MultiplayerProbeScenario.cs` (`mpv` 双客户端同步探针), `w3x/` map sources (2 玩家地图 `War3Frame Test`).
+- Key files: `Projects/test/Program.cs`, `Projects/test/Scripts/Process/GameplayVerticalSliceScenario.cs`, `Projects/test/w3x/table/w3i.ini`.
 
-**`Projects/`:**
-- Purpose: Per-map payload projects — class libraries that reference `War3Frame` and ship inside the map. The `test` project sets `AssemblyName=project`, the payload name the build pipeline and `BridgeToJIT` expect.
-- Contains: `demo/` and `test/`, each with `Program.cs`, `Assets/*.cs` resource manifests, `Scripts/Template/*` templates, `Scripts/Process/*` scenarios (test only), `w3x/` map sources.
-- Key files: `Projects/test/Program.cs`, `Projects/test/Scripts/Process/ItemCompanionAbilityValidationScenario.cs`, `Projects/test/Scripts/Template/Unit.cs`, `Projects/demo/Program.cs`
+**`Projects/Regression/`:**
+- Purpose: SDK / build / generator / runtime regression host (CLI `War3Frame.Regression.dll [group]`).
+- Contains: `Program.cs` (groups: `generator`, `correctness`, `build`, `runtime`, `existing`; `perf` baseline mode), `CompilationTest.cs`, `BuildRegression.cs`, `GeneratorRegression.cs`, `RuntimeCorrectnessRegression.cs`, `BacklogRuntimeRegression.cs`, `DomainRegression.cs`, `RuntimeRegression.cs`, `NativeProjectionRegression.cs`, `IntegrationRegression.cs`, `Item*Regression.cs`, `UnitRebornPoolRegression.cs`, `DamagePostProcessRegression.cs`, `JassVmNativeArgsRegression.cs`, `NativeBridgeCompletionRegression.cs`, `TextMdlRegression.cs`, `FrameEventRegression.cs`, `HandleRefFastcallRegression.cs`, `LauncherLifecycleRegression.cs`, `StartupRegression.cs`, `PerformanceBaseline.cs`.
+- Key files: `Projects/Regression/Program.cs`, `Projects/Regression/BacklogRuntimeRegression.cs`, `Projects/Regression/PerformanceBaseline.cs`, `Projects/Regression/README.md`.
 
-**`Vendor/`:**
-- Purpose: Third-party tools and data required by the build pipeline.
-- Contains: `w3x2lni/` (w2l.exe map packer + data), `we/` (World Editor/YDWE install: `KKWE.exe`, JASS libs, plugins). The build pipeline also resolves a separately configured WE install via `appsettings.yml` (`Config.We`) for `YDWEConfig.exe`/`WE.exe`.
-- Key files: `Vendor/w3x2lni/w2l.exe`, `Vendor/we/KKWE.exe`
+**`eng/` & `.github/`:**
+- Purpose: CI. `eng/ci.ps1` builds `Projects/Regression` (Release) and runs `generator`, `correctness`, `build`; `.github/workflows/ci.yml` runs it on Windows.
+- Commands: `powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1`.
 
 **`openspec/`:**
-- Purpose: OpenSpec governance artifacts — proposals, designs, task lists, capability specs, archives.
-- Contains: `changes/`, `specs/`, `templates/`, `README.md`.
-- Key files: `openspec/README.md`, `openspec/templates/proposal-levels.md`
+- Purpose: OpenSpec governance artifacts — active changes, current specs (`openspec/specs/`), archive (`openspec/changes/archive/`).
+- Key files: `openspec/README.md`, `AGENTS.md`.
 
 ## Key File Locations
 
-**Entry Points:**
-- `CSharpWar3Frame/Program.cs`: CLI verb dispatch (`run`/`we`/`new`/`multi`).
-- `War3Frame/initialization/ECSInit.cs`: `Game.ECSInit()` — creates `EntityStore` + `TimedSystemRoot`, registers generated systems.
-- `War3Frame/initialization/War3Init.cs`: `Game.War3Init()` — creates players, starts the 0.01s main timer.
-- `Projects/demo/Program.cs`: AOT payload entry `Game.MainAOT` (`[UnmanagedCallersOnly(EntryPoint = "main")]`).
-- `Projects/test/Program.cs`: AOT entry `Game.AotMain` + bridge entry `Game.BridgeMain`.
-- `BridgeToJIT/BridgeEntry.cpp`: exported `main()` that loads `project.dll` and invokes `BridgeMain`.
-- `War3Frame.Generator/SystemGenerator.cs` + `UnitTemplateGenerator.cs`: compile-time generation entry.
+**Entry Points / Init:**
+- `CSharpWar3Frame/Program.cs` — CLI verb dispatch.
+- `War3Frame/initialization/ECSInit.cs` — `Game.ECSInit()` creates `EntityStore` + `TimedSystemRoot`; `RegisterGeneratedSystems()`; marker `typeof(GeneratedSystemRegistrationMarker)` / `GeneratedSchemaRegistrationMarker`.
+- `War3Frame/initialization/War3Init.cs` — `Game.War3Init()`: 玩家、预置实体、事件桥、Sync、UI、成对计时器（SyncTick / AsyncTick）。
+- `War3Frame/initialization/War3Init/NativePlayerEventBridge.cs` — 玩家单位被攻击事件桥（trigger/condition 零句柄保护）。
+- `Projects/demo/Program.cs`, `Projects/test/Program.cs` — payload entries.
+- `BridgeToJIT/BridgeEntry.cpp` — JIT host `main()`.
 
-**Configuration:**
-- `FrameBuild/ConfigPath.cs`: `ConfigPath` model (`war3`, `pwd`, `we`, `w3x2lni`, `assets`).
-- `FrameBuild/ApplicationBuilderExtensions.cs`: Serilog setup + `appsettings.yml` load/default-write.
-- `CSharpWar3Frame/CSharpWar3FrameConsole.csproj`: CLI tool packages (`CommandLineParser`, `Serilog`, `YamlDotNet`).
-- `War3Frame/War3Frame.csproj`: runtime package (`Friflo.Engine.ECS`) + generator analyzer wiring + AOT-compat flags.
+**Sync / Execution:**
+- `War3Frame/Src/Core/Sync/SyncHelper.cs` — 前缀注册、发送队列/限流（0.07s）、入站队列（256）、批量刷新、非抛解码（`TryDecode` / `TryDecodeFloat` / `TryDecodeInt` / `TryDecodeEntity`）、失败丢弃并记录。
+- `War3Frame/Src/Core/Sync/SyncBatch.cs` — `||` 外层 / `|` 内层编解码（512 字符/64 条上限）。
+- `War3Frame/Src/Core/Sync/UISyncBridge.cs` — UI 请求桥（Consume/Send/Flush/Dispatch，投递 Phase）。
+- `War3Frame/Src/Systems/SyncFlushSystem.cs` — `Immediate, order 250` 每 Sync tick 刷新到期同步队列。
+- `War3Frame/Src/Core/GameContext.cs` — Sync/Async/Neutral 上下文守卫。
 
-**Core Logic:**
-- `War3Frame/Src/Systems/TimedSystemRoot.cs`: per-system interval scheduling; Immediate = every tick.
-- `War3Frame/Src/Systems/SystemRegisterAttribute.cs`: `[SystemRegister(SystemKind, order)]` marker.
-- `War3Frame/Library/JassVM/Native.cs`: native table lookup, cdecl marshalling, callback dispatch.
-- `War3Frame/Library/JassVM/JassVM.cs`: in-process Jass VM memory access.
-- `War3Frame/Src/Systems/Ability/CastingSystem.cs`: cast request → move → cast → channel → finish workflow.
-- `War3Frame/Src/Systems/Ability/AbilityEffectSystems.cs`: effect settlement pipeline (projectile, visual, area, damage, heal, buff).
-- `War3Frame/Src/Systems/Native/UnitNativeSyncRegistry.cs`: declared ECS→native projection rules.
-- `FrameBuild/CommandManager/Run.cs`: build + publish + pack + launch orchestration.
+**UI / Input:**
+- `War3Frame/Src/Core/UI/UIInput.cs` — 键盘（94 键，字符串函数名回调）与指针/移动/滚轮/缩放事件注册（trigger action、具名 JASS 回调、`sync=false`、首个 Sync tick 延迟注册）、`Pump`、`ProjectAll`、`IsKeyDown`。
+- `War3Frame/Src/Core/UI/UIInputQueue.cs` — 原始输入队列（鼠标/键盘/resize）。
+- `War3Frame/Src/Core/UI/UIComponent.cs` / `UIContainer.cs` / `UILayout.cs` — 控件树、布局脏队列、命中测试、延迟投影。
+- `War3Frame/Src/Core/UI/UIKit.cs` — `UILayer` 宿主树与面板层。
+- `War3Frame/Src/Core/UI/UIKey.cs` — 94 键 `UIKey` 与 `UIKeyEvent`。
 
-**Tests:**
-- `Projects/test/Scripts/Process/ItemCompanionAbilityValidationScenario.cs`: in-map synchronous ECS validation scenario (throws on invariant failure).
-- `Projects/test/Program.cs`: test client entry that initializes the scenario and drives `Root.Update`.
-- `War3Frame.Tests/`: no active test project — build artifacts only (no `.csproj`, not in `CSharpWar3Frame.slnx`).
+**Runtime Systems / Native:**
+- `War3Frame/Src/Systems/TimedSystemRoot.cs` — per-system interval scheduling (Immediate 0 = every tick; `Update` requires Sync context).
+- `War3Frame/Src/Systems/Native/UnitNativeState.cs` — 原生生命/法力上限统一 10000（`InitializeFull` / `NormalizeMax`）。
+- `War3Frame/Src/Systems/Native/UnitNativeSystem.cs` — Compare-Sync 属性投影 + 原生位置回写。
+- `War3Frame/Src/Systems/Native/UnitCreateNativeSystem.cs` / `EffectNativeSystem.cs` — 原生创建 0 句柄防护。
+- `War3Frame/Src/Systems/Native/War3NativeBootstrap.cs` — `StartTimers` 成对创建/启动计时器，0 句柄回滚。
+- `War3Frame/Src/Systems/Native/PresetEntityAdoption.cs` — 预置单位/可破坏物枚举（world/group 0 句柄保护）。
+- `War3Frame/Src/Helpers/Native/HandleRefHelper.cs` — `HandleAdd/HandleRemove` 忽略 null/0。
+- `War3Frame/Src/Systems/Ability/CastingSystem.cs` — 施法/移动/引导工作流。
+- `War3Frame/Src/Systems/Ability/AbilityEffectSystems.cs` — 效果结算（弹道/视觉/范围/伤害/治疗/Buff/地面区域）。
+- `War3Frame/Src/Helpers/GroupHelper.cs` — 空间查询（所有组合统一排除施法者，除非 `TargetFilter.Self`）。
+- `War3Frame/Src/Helpers/ItemHelper.cs` — 物品创建/装备/使用/销毁请求。
+
+**Generators:**
+- `War3Frame.Generator/SystemGenerator.cs` — `[SystemRegister]` / `[EventListenerSystem]` 注册与诊断（`WFGEN001` / `WFGEN003`）。
+- `War3Frame.Generator/UnitTemplateGenerator.cs` — Unit/Ability/Item 模板注册。
+- `War3Frame.Generator/SchemaRegistrationGenerator.cs` — `ProjectSchemaRegistration.Register()`。
+
+**Build / Tests:**
+- `FrameBuild/CommandManager/Run.cs` — 构建 + 发布 + 打包（固定 `obj`）+ 启动。
+- `FrameBuild/Execution/ProcessRunner.cs` — 子进程超时、清理范围、可选环境变量。
+- `FrameBuild/Extension/NativePath.cs` — 8.3 短路径与回退。
+- `Projects/Regression/Program.cs` — `War3Frame.Regression.dll [group]`、`perf` 基线入口。
+- `Projects/Regression/PerformanceBaseline.cs` — `attr-calc` / `buff-duration` / `spatial-grid-rebuild` / `spatial-circle-query` / `ui-layout`。
+- `Projects/test/Scripts/Process/GameplayVerticalSliceScenario.cs` — 客户端自动垂直切片（模板单位→移动→施法/引导伤害→Buff→死亡/复活/入池→物品→UI 点击/键盘）。
+- `Projects/test/Scripts/Process/MultiplayerProbeScenario.cs` — 双客户端 `mpv` 同步探针（按 A 发送，接收日志 `MPV-SEND`/`MPV-RECV`/digest）。
 
 ## Naming Conventions
 
-**Files:** PascalCase `.cs`; systems end in `System`, helpers end in `Helper`, spec builders end in `SpecBuilder`, templates end in `Template`. Examples: `CastingSystem.cs`, `EffectHelper.cs`, `UnitSpecBuilder.cs`, `InlineItemAbilityTemplate.cs`.
+**Files:** PascalCase `.cs`; systems end in `System`, helpers in `Helper`, spec builders in `SpecBuilder`, templates in `Template`. Examples: `CastingSystem.cs`, `EffectHelper.cs`, `UnitSpecBuilder.cs`.
 
-**Directories:** PascalCase domain folders under `War3Frame/Src/` (`Components/`, `Systems/`, `Helpers/`); component/system subfolders group by gameplay domain (`Ability/`, `Attribute/`, `Unit/`, `Native/`, `Time/`, `Item/`). Command files under `FrameBuild/CommandManager/` are partial `CommandManager` classes named after the verb (`Run.cs`, `WE.cs`, `New.cs`, `Clear.cs`).
+**Directories:** PascalCase under `War3Frame/Src/` (`Components/`, `Systems/`, `Helpers/`, `Core/Sync`, `Core/UI`); component/system subfolders by domain (`Ability/`, `Attribute/`, `Unit/`, `Native/`, `Time/`, `Item/`).
 
-**Components:** Structs implementing `IComponent` (data), `ITag` (markers), `ILinkComponent`/`ILinkRelation` (ownership). Domains use `Base`/`State`/`Request`/`Runtime` suffixes: `AbilityBase`, `CastState`, `UnitCreateNativeRequest`, `AbilityRuntime`.
+**Components:** Structs implementing `IComponent` (data), `ITag` (zero-data markers), `ILinkComponent`/`ILinkRelation` (ownership). Suffixes: `*Event` (fact), `*Request` (one-shot intent), `*Command` (ongoing intent), `*Outcome` (workflow result), `*NativeRequest` (native side effect), `*Dirty` (recompute flag), past-tense tags for internal stages.
 
-**Enums:** Stateful domain enums with explicit members, e.g. `SystemKind.Interval|Immediate`, `UnitLifecyclePhase`, `CastPhase`, `MoveOutcomeType`, `AbilityBehaviorTrigger`.
+**Enums:** explicit members, e.g. `SystemKind.Interval|Immediate`, `UnitLifecyclePhase`, `CastPhase`, `MoveOutcomeType`, `AbilityBehaviorTrigger`, `UILayer`.
 
 ## Where to Add New Code
 
-**New system:** `War3Frame/Src/Systems/<Domain>/<Name>System.cs` — derive from `QuerySystem<...>`, implement `ITimedSystem` when it needs a custom interval, and mark `[SystemRegister(SystemKind.Interval|Immediate, <order>)].` The generator registers it automatically.
+**New system:** `War3Frame/Src/Systems/<Domain>/<Name>System.cs` — derive from `QuerySystem<...>`, implement `ITimedSystem` for custom interval, mark `[SystemRegister(SystemKind.Interval|Immediate, <order>)]`. Event listeners must use `[EventListenerSystem]`, `Interval`, order < 132, and must not implement `ITimedSystem`.
 
-**New component:** `War3Frame/Src/Components/<Domain>/<Name>.cs` — implement `IComponent` (data), `ITag` (marker), or `ILinkComponent`/`ILinkRelation` (ownership).
+**New component:** `War3Frame/Src/Components/<Domain>/<Name>.cs` — `IComponent`/`ITag`/`ILinkComponent`/`ILinkRelation`; follow message naming (`Event/Request/Command/Outcome/NativeRequest/Dirty`).
 
-**New helper:** `War3Frame/Src/Helpers/<Name>Helper.cs` — write ECS intent (components/requests/outcomes); never hold long-lived native handles or drive native side effects directly.
+**New helper:** `War3Frame/Src/Helpers/<Name>Helper.cs` — write ECS intent only; native side effects go in Native systems.
 
-**New native execution system:** `War3Frame/Src/Systems/Native/<Name>NativeSystem.cs` — the only layer that may call `JassApi`/`DzApi`/`KKApi`/`YDApi` directly; business systems write requests instead.
+**New native execution:** `War3Frame/Src/Systems/Native/<Name>NativeSystem.cs` — only layer calling `JassApi`/`DzApi`/`KKApi`/`YDApi` directly; guard 0 handles.
 
-**New War3 API surface:** `War3Frame/Library/Api/<Name>Api.cs` — static wrapper resolving pointers via `War3.GetNativeFunction` and calling through `War3.CallNative<T>`.
+**New War3 API surface:** `War3Frame/Library/Api/<Name>Api.cs` — pointer via `War3.GetNativeFunction`, call via `War3.CallNative`.
 
-**New unit/ability/item template in a project:** `Projects/<name>/Scripts/Template/<Name>.cs` — mark with `[UnitTemplate("name")]`, `[AbilityTemplate("name")]`, or `[ItemTemplate("name")]`; the generator registers it.
+**New template:** `Projects/<name>/Scripts/Template/<Name>.cs` — `[UnitTemplate]`/`[AbilityTemplate]`/`[ItemTemplate]`; generator registers it.
 
-**New native projection rule:** `War3Frame/Src/Systems/Native/UnitNativeSyncRegistry.cs` — add a `UnitNativeSyncSpec` to `Specs` instead of scattering native setters in business systems.
+**New client scenario:** `Projects/test/Scripts/Process/<Name>Scenario.cs` — 命名 `Initialize(JPlayer)` 会被回归当作 existing 场景自动执行（必须纯 SDK 无副作用）；需要客户端专属时用其他方法名（如 `Register()`）并在 `Program.cs` 显式接入。
 
-**New build command:** `FrameBuild/CommandManager/<Name>.cs` as a partial `CommandManager`, plus a CLI verb class in `CSharpWar3Frame/Program.cs`.
+**New SDK regression:**
+- `Projects/Regression/`：把用例注册到对应组（`generator` / `correctness` / `build` / `runtime`）；运行 `dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll [group]`。
+- 新增性能场景时在 `PerformanceBaseline.cs` 增加 `Measure(...)` 并在 `Run()` 调用；不进入默认测试组。
 
-**New source generator:** `War3Frame.Generator/<Name>Generator.cs` — `IIncrementalGenerator` driven by `ForAttributeWithMetadataName`; wire as an analyzer in `War3Frame/War3Frame.csproj`.
-
-**New project payload:** `Projects/<name>/` — copy the `demo` layout (`Program.cs`, `Assets/`, `Scripts/Template/`, `w3x/`), or run `new <name>` to scaffold from `Projects/demo`.
-
-**Shared runtime utilities:** `War3Frame/Src/Helpers/` (authoring) or `War3Frame/Src/Core/` (cross-cutting support).
+**Docs:** 更新 `STRUCTURE.md` / `ARCHITECTURE.md`；自用环境/上手见 `README.md`。每项变更先走 `openspec new change` → 审核 → 实施 → 验证 → 归档。

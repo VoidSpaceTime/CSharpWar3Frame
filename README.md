@@ -1,0 +1,117 @@
+# CSharpWar3Frame
+
+自用的 Warcraft III 1.27a（KKWE/YDWE 环境）C# 模组框架：Friflo ECS 为运行时真相，Native/Execution 层独占 War3 原生调用，配套 CLI 构建/打包/启动与客户端、SDK 回归。
+
+## 环境要求
+
+- Windows（War3 客户端与 YDWE/KKWE 均需本机安装）
+- .NET SDK 10（`net10.0`；仓库当前用 11.0 SDK 构建 `net10.0` 目标）
+- x86 .NET 运行时（JIT 的 `BridgeToJIT` 载荷路径与 fastcall 回归需要）
+- Warcraft III 1.27a（本机 `C:/Games/war3`）+ KKWE/YDWE 编辑器目录（`Vendor/we` 或另行配置）
+- `w3x2lni` 打包器（`Vendor/w3x2lni`）
+- 资源库（`C:/Games/xlik/assets`，约 1GB，不入库；`Vendor/assets` 本地副本已 gitignore）
+
+可选的 `BridgeToJIT` 重新编译需要 Visual Studio C++ 工具链（仓库内已有预编译模板）。
+
+## 配置 `appsettings.yml`
+
+CLI 读取可执行文件旁的 `appsettings.yml`（`PreserveNewest` 复制），首次运行会生成默认模板：
+
+```yaml
+war3: "C:/Games/war3"
+pwd: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame"
+we: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame/Vendor/we"
+w3x2lni: "C:/Users/Space/Documents/CSharp/CSharpWar3Frame/Vendor/w3x2lni"
+assets: "C:/Games/xlik/assets"
+```
+
+窗口化启动由 `Vendor/we/bin/EverConfig.cfg` 控制：`LaunchWindowed = 1`、`LaunchFullWindowed = 0`。换机器时修改上述路径即可。
+
+## 快速开始
+
+```powershell
+# 构建 CLI
+dotnet build CSharpWar3Frame/CSharpWar3FrameConsole.csproj -c Debug
+
+# 构建并启动测试客户端（JIT / Debug，窗口化）
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll run test -b
+
+# 构建并启动测试客户端（AOT / Release）
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll run test -r
+
+# 只构建地图/载荷，不启动客户端
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll run test -b -n
+
+# 其他命令：新建项目 / 打开编辑器 / 额外启动客户端（多开）
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll new mymap
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll we test
+dotnet CSharpWar3Frame/bin/Debug/net10.0/CSharpWar3FrameConsole.dll multi 2
+```
+
+`run <project>` 支持 `-b`（JIT）、`-r`（AOT）、`-n`（不启动测试）、`-c`（缓存构建）。测试地图打包/启动后在 `C:/Games/war3/Maps/Test/<project>.w3x`，`test` 项目地图名为 `War3Frame Test`（2 玩家）。
+
+## 回归与性能
+
+```powershell
+dotnet build Projects/Regression/Regression.csproj -c Release
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll                # 全量（Debug/Release 均可）
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll generator
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll correctness
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll build
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll runtime
+dotnet Projects/Regression/bin/Release/net10.0/War3Frame.Regression.dll perf          # 性能基线（非默认测试）
+powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                         # CI：generator/correctness/build
+```
+
+`perf` 输出五个场景的 `avg/min/max ms` 与 `alloc_kb_per_op`：`attr-calc`、`buff-duration`、`spatial-grid-rebuild`、`spatial-circle-query`、`ui-layout`（只记录基线，不设阈值）。
+
+## 客户端验证
+
+- 日志：每个客户端写 `%TEMP%\war3frame-client-<pid>.log`。
+- 垂直切片：`Projects/test/Scripts/Process/GameplayVerticalSliceScenario.cs` 在客户端自动运行，日志出现 `SLICE PASS ...` 与 `SLICE DONE PASS`（覆盖模板单位→移动→施法/引导伤害→Buff→死亡/复活→入池→物品装备/使用→UI 点击/键盘注入）。
+- 双客户端同步探针：`MultiplayerProbeScenario.cs` 使用前缀 `mpv`。两个客户端进入 `War3Frame Test` 的同一 LAN 房间后各按一次 `A`，两端日志应出现相同顺序的 `MPV-SEND` / `MPV-RECV` 与 `digest`（`key|<player>|<seq>`）。
+- 真实输入验证注意：启动前确保没有残留 `war3.exe`；按 `Enter` 打开聊天框时按键会被预期过滤（`DzIsChatBoxOpen`）；游戏失焦会暂停导致日志停止更新。验证完成后关闭客户端并清理临时日志/地图。
+- 键盘 `UIInput.EnableKeyEvents` 默认关闭；需要键盘的项目在 `War3Init` 前设为 `true`。`Projects/test` 的探针/切片场景已开启。
+
+## 使用要点
+
+- 模板：`[UnitTemplate("name")]` / `[AbilityTemplate("name")]` / `[ItemTemplate("name")]`，`UnitTemplateGenerator` 自动注册；模板名重复或空白会被拒绝。
+- 系统：`[SystemRegister(SystemKind.Interval|Immediate, order)]` + `QuerySystem<...>`；事件监听系统使用 `[EventListenerSystem]`（`Interval`、order < 132、不得自定义 `ITimedSystem` 间隔）；`EventCleanupSystem` order 132 清理带 `TriggerEventMarker` 的事件实体。
+- ECS 消息：`*Event`（独立实体，只读广播）、`*Request`（一次性意图）、`*Command`（持续到完成）、`*Outcome`（主体结果）、`*NativeRequest`（原生副作用请求）；零数据分类/脏标记用 `ITag`。
+- 原生调用只在 `Systems/Native/*` 等 Execution 层；创建原生对象后 `HandleAdd`、销毁前 `HandleRemove` 成对，0 句柄跳过并诊断。
+- Sync/Async：Sync tick 用 `Game.TimeSpan`，Async tick 用 `Game.AsyncTime`；Async 修改同步状态只能经 `UISyncBridge.Send` / `AsyncHelper.Send` 提交队列；`GameContext` 守卫会拒绝直接访问 `Game.Store`/`SyncHelper` 等。
+- 同步传输：外层 `||` 批量、内层 `|` 字段；单条消息禁止空字段/空串；每前缀 0.07s 限流、512 字符/64 条上限；入站畸形消息丢弃并记录；`SyncHelper.TryDecode*` 非抛异常。
+- UI 输入：键盘与指针/移动/滚轮/缩放事件均通过真实 trigger + 字符串函数名版原生 API（`DzTriggerRegisterKeyEvent` / `MouseEvent` / `MouseMoveEvent` / `MouseWheelEvent` / `WindowResizeEvent`）注册，具名 JASS 回调，`sync=false`；回调只入队，Async tick `UIInput.Pump` 派发、`UIInput.ProjectAll` 投影。
+- 构建：统一 `obj` 打包；发布路径支持含空格/分号/逗号/百分号；非 ASCII 构建目录使用 8.3 短路径（不可用时回退原路径）；`callback` 模块路径由 `NativePath.Shorten` 处理。
+
+## 已知限制
+
+- 仅支持 War3 1.27a（KKWE/YDWE）；其他版本/平台未验证；`slk` 打包模式不可用（统一 `obj`）。
+- 无持久化/存档系统；热更新（`frame-hot-reload`）仅设计未实现。
+- 原生事件注册依赖 JASS trigger action 执行上下文；若宿主不执行 bootstrap action，键盘/指针事件会静默不注册（键码/0 句柄/空函数名有诊断）。
+- 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证，手动拖边框 resize 建议在目标地图环境再确认。
+- 当前联机验证只覆盖同步探针（键盘→同步→双端收包）；移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针尚未扩展；真实多客户端延迟/丢包/长时间锁步未验证。
+- 性能基线为 SDK 微基准，不含原生渲染/网络耗时，且受本机负载影响。
+- 未做多人同图完整玩法与真实网络环境回归；键盘/鼠标输入依赖客户端焦点状态（失焦暂停/聊天框过滤）。
+- 文档中的路径/资源（`Vendor/assets`、`.temp`、`C:/Games/xlik/assets`）为机器相关，不入库。
+
+## 当前验证状态（生产就绪清单）
+
+- [x] SDK 全量回归：Debug/Release 261/261；`eng/ci.ps1`（generator/correctness/build）通过
+- [x] 客户端初始化与场景：JIT（`run test -b`）与 AOT（`run test -r`）全部场景 PASS，`SLICE DONE PASS`
+- [x] 真实键盘：事件驱动 94 键，聊天框/失焦过滤验证通过
+- [x] 真实 OS 鼠标：移动/进入/离开/按下/松开/双击/滚轮/右键日志验证通过；`DzChangeWindowSize` 触发 resize 通过
+- [x] 双客户端 LAN 同步探针：两端 `MPV-RECV` 顺序与摘要一致
+- [x] SDK 性能基线：`perf` 五场景已测量（见 `openspec/changes/archive/2026-12-28-add-performance-baseline/summary.md`）
+- [ ] 移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针
+- [ ] 手动拖拽窗口边框 resize 复测、多客户端真实网络/长时间锁步验证
+- [ ] `frame-hot-reload` 等长期设计项最终去留裁决
+
+## 文档索引
+
+- `AGENTS.md`：仓库协作与 OpenSpec 流程规则（提案/审核/实施/验证/归档）。
+- `STRUCTURE.md`：目录结构、关键文件位置、命名约定与新增代码位置。
+- `ARCHITECTURE.md`：分层架构、数据流、关键抽象与错误处理。
+- `openspec/README.md`：OpenSpec 工作流与命令。
+- `openspec/specs/`：当前生效的能力规约；`openspec/changes/archive/`：历史变更与验证总结。
+- `Projects/Regression/README.md`：回归分组与运行说明。
