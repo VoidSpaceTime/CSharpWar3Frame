@@ -4,7 +4,7 @@
 
 - **Change ID**：`add-gameplay-vertical-slice`
 - **提案等级**：`fast`（仅 `Projects/test` 客户端验证场景，无框架行为变更）
-- **状态**：已实施并通过 JIT/AOT 客户端验证，待用户审核归档
+- **状态**：已实施并通过 JIT/AOT 客户端验证，用户审核归档
 - **创建**：2026-12-28
 - **来源**：`production-readiness` P3.3
 

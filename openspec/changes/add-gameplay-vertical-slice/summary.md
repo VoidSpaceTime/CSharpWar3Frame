@@ -29,7 +29,7 @@ JIT (`run test -b`, pid 47836) 与 AOT (`run test -r`, pid 32700, `isAot: True`)
 
 ## SDK 验证
 
-- `Projects/Regression`：Debug 260/260、Release 260/260
+- `Projects/Regression`：Debug 261/261、Release 261/261
 - `openspec validate add-gameplay-vertical-slice --strict` 通过
 - 已关闭 `war3.exe`
 

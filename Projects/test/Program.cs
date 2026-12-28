@@ -76,6 +76,7 @@ public static partial class Bootstrap
         Game.War3Init();
         Console.WriteLine($"UI sync activate: {UISyncBridge.IsPrefixRegistered("wft")}");
         MultiplayerProbeScenario.AttachRoot();
+        GameplayVerticalSliceScenario.Register();
 
         var func = War3.GetNativeFunction("CreateTimer");
         var p0 = JassApi.Player(0);
