@@ -95,7 +95,6 @@ public static partial class Bootstrap
         HandleHelper.HandleRemove(unit);
         Console.WriteLine($"handle ref: {refBefore} -> {refAdded} -> {War3.GetHandleReference(unit.Handle)}");
         RegisterPlayerChart();
-        RedisterPlayerUnitAttack();
 
         void RegisterPlayerChart()
         {
@@ -112,21 +111,6 @@ public static partial class Bootstrap
             JassApi.TriggerRegisterPlayerChatEvent(trigger, p0, "", false);
         }
 
-        void RedisterPlayerUnitAttack()
-        {
-            Console.WriteLine(" 注册单位攻击");
-            var trigger = JassApi.CreateTrigger();
-            HandleHelper.HandleAdd(trigger);
-            var condition = JassApi.Condition(() =>
-            {
-                var attacker = JassApi.GetAttacker();
-                var target = JassApi.GetTriggerUnit();
-                JassApi.DisplayTimedTextToPlayer(p0, 0, 0, 180, "触发攻击事件:");
-                Console.WriteLine("触发攻击事件:");
-            });
-            JassApi.TriggerAddCondition(trigger, condition);
-            JassApi.TriggerRegisterPlayerUnitEvent(trigger, p0, Blizzard.EVENT_PLAYER_UNIT_ATTACKED, null);
-        }
     }
 
     public struct Velocity : IComponent
