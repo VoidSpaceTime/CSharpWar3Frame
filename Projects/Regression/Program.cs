@@ -7,6 +7,7 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["perf"]) return PerformanceBaseline.Run();
         if (args is ["--child", "launcher-lifecycle", var mode, var root])
             return await LauncherLifecycleRegression.RunProbe(mode, root);
         if (args.Length > 0 && args[0] == "--child") return await RunChild(args[1]);
