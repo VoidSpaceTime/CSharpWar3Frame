@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace War3Frame
@@ -118,6 +119,27 @@ namespace War3Frame
                 *(nint*)(addr + 0x1C) = cstr;
 
                 return addr;
+            }
+        }
+
+        private static readonly Dictionary<string, nint> PersistentNativeStrings = new();
+
+        /// <summary>
+        /// 创建并缓存长期存活的原生字符串对象，供会把字符串参数保存到之后的原生注册/配置接口使用。
+        /// 普通 CallNative 的临时字符串在调用返回后立即释放，若原生层保存了指针会变成悬空引用。
+        /// </summary>
+        internal static nint GetPersistentNativeString(string value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            lock (PersistentNativeStrings)
+            {
+                if (PersistentNativeStrings.TryGetValue(value, out var existing))
+                    return existing;
+
+                var address = CreateNativeString(value);
+                if (address != 0)
+                    PersistentNativeStrings[value] = address;
+                return address;
             }
         }
 

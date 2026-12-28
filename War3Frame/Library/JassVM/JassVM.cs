@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace War3Frame
@@ -74,17 +75,26 @@ namespace War3Frame
             /// Dz ByCode 系列函数通过函数名查找回调，必须使用此方法而非 CreateOpcodeId。
             /// 返回函数名的 HashId，即 Dz ByCode 参数所需的 code 值。
             /// </summary>
+            private static readonly Dictionary<string, nint> PersistentFunctionNameAddresses = new();
+
             public uint CreateJassFunction(string name, nint opCode, int retType = 0)
             {
                 unsafe
                 {
-                    var utf8Bytes = GetUtf8BytesWithNull(name);
-                    fixed (byte* namePtr = utf8Bytes)
+                    // CreateFunction 会保存函数名指针；使用长期存活且不受 .NET GC 影响的非托管缓冲区。
+                    nint namePtr;
+                    lock (PersistentFunctionNameAddresses)
                     {
-                        // void pCreateFunction(this, name, opCode, retType)
-                        var func = (delegate* unmanaged[Thiscall]<nint, byte*, nint, int, void>)CreateFunctionPtr.Value;
-                        func(RealJassVM, namePtr, opCode, retType);
+                        if (!PersistentFunctionNameAddresses.TryGetValue(name, out namePtr))
+                        {
+                            namePtr = Marshal.StringToCoTaskMemUTF8(name);
+                            PersistentFunctionNameAddresses[name] = namePtr;
+                        }
                     }
+
+                    // void pCreateFunction(this, name, opCode, retType)
+                    var func = (delegate* unmanaged[Thiscall]<nint, byte*, nint, int, void>)CreateFunctionPtr.Value;
+                    func(RealJassVM, (byte*)namePtr, opCode, retType);
                 }
 
                 // 对应 C++ 中的 CreateJString(name)，保持名字字符串存活
@@ -347,5 +357,7 @@ namespace War3Frame
         {
             return MainJassVM.Value.GetHandleReference(handle);
         }
+
+
     }
 }

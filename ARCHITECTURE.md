@@ -129,7 +129,7 @@
 - `SystemRegisterAttribute` (`SystemKind`, order) for all systems; `EventListenerSystemAttribute` for event listeners (`Interval`, order < 132, default cadence); `EventCleanupSystem` order 132 is the cleanup boundary and `TriggerEventMarker` keeps event entities traceable.
 
 **`War3` / JassVM:**
-- Native interop facade: version-gated pointers (`SelectVersion`), cdecl dispatch (`CallNative` rejects null args, supports int/nint/float/bool/string/Action/DzAction), JASS VM memory access, fastcall thunk for handle refs, named JASS function cache (`CreateNamedNativeCode` / `GetOrCreateNamedCodeName`) with delegate reuse.
+- Native interop facade: version-gated pointers (`SelectVersion`), cdecl dispatch (`CallNative` rejects null args, supports int/nint/float/bool/string/Action/DzAction), JASS VM memory access, fastcall thunk for handle refs, named JASS function cache (`CreateNamedNativeCode` / `GetOrCreateNamedCodeName`) with delegate reuse. Named JASS function names (`CreateJassFunction`) and registration strings retained by native APIs (`GetPersistentNativeString`) must live in unmanaged persistent buffers, because native code keeps those pointers beyond the call and .NET GC would otherwise invalidate them.
 - `JassVM.GetHandleReference/SetHandleReference` bounds/zero guards; fastcall non-x86 throws `PlatformNotSupportedException`.
 
 **Sync/Async core:**

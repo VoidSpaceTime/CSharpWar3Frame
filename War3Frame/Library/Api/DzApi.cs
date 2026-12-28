@@ -235,7 +235,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterMouseEvent(JTrigger trig, int btn, int status, bool sync, string func)
         {
-            War3.CallNative(_dzTriggerRegisterMouseEventPtr, trig.Handle, btn, status, sync, func);
+            War3.CallNative(_dzTriggerRegisterMouseEventPtr, trig.Handle, btn, status, sync,
+                func is null ? null! : (object)War3.GetPersistentNativeString(func));
         }
 
         public static void DzTriggerRegisterMouseEventByCode(JTrigger trig, int btn, int status, bool sync, Action funcHandle)
@@ -245,7 +246,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterKeyEvent(JTrigger trig, int key, int status, bool sync, string func)
         {
-            War3.CallNative(_dzTriggerRegisterKeyEventPtr, trig.Handle, key, status, sync, func);
+            War3.CallNative(_dzTriggerRegisterKeyEventPtr, trig.Handle, key, status, sync,
+                func is null ? null! : (object)War3.GetPersistentNativeString(func));
         }
 
         public static void DzTriggerRegisterKeyEventByCode(JTrigger trig, int key, int status, bool sync, Action funcHandle)
@@ -261,7 +263,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterMouseWheelEvent(JTrigger trig, bool sync, string func)
         {
-            War3.CallNative(_dzTriggerRegisterMouseWheelEventPtr, trig.Handle, sync, func);
+            War3.CallNative(_dzTriggerRegisterMouseWheelEventPtr, trig.Handle, sync,
+                func is null ? null! : (object)War3.GetPersistentNativeString(func));
         }
 
         public static void DzTriggerRegisterMouseWheelEventByCode(JTrigger trig, bool sync, Action funcHandle)
@@ -271,7 +274,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterMouseMoveEvent(JTrigger trig, bool sync, string func)
         {
-            War3.CallNative(_dzTriggerRegisterMouseMoveEventPtr, trig.Handle, sync, func);
+            War3.CallNative(_dzTriggerRegisterMouseMoveEventPtr, trig.Handle, sync,
+                func is null ? null! : (object)War3.GetPersistentNativeString(func));
         }
 
         public static void DzTriggerRegisterMouseMoveEventByCode(JTrigger trig, bool sync, Action funcHandle)
@@ -362,7 +366,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterWindowResizeEvent(JTrigger trig, bool sync, string func)
         {
-            War3.CallNative(_dzTriggerRegisterWindowResizeEventPtr, trig.Handle, sync, func);
+            War3.CallNative(_dzTriggerRegisterWindowResizeEventPtr, trig.Handle, sync,
+                func is null ? null! : (object)War3.GetPersistentNativeString(func));
         }
 
         public static void DzTriggerRegisterWindowResizeEventByCode(JTrigger trig, bool sync, Action funcHandle)
@@ -504,7 +509,8 @@ namespace War3Frame
 
         public static void DzTriggerRegisterSyncData(JTrigger trig, string prefix, bool server)
         {
-            War3.CallNative(_dzTriggerRegisterSyncDataPtr, trig.Handle, prefix, server);
+            War3.CallNative(_dzTriggerRegisterSyncDataPtr, trig.Handle,
+                prefix is null ? null! : (object)War3.GetPersistentNativeString(prefix), server);
         }
 
 

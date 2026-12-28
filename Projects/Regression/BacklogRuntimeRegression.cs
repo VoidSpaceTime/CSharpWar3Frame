@@ -64,9 +64,36 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "NATIVE-zero-handle-creation-paths", NativeZeroHandleCreationPaths));
         tests.Add(new(Group, "SYNC-register-after-trigger-failure", SyncRegisterAfterTriggerFailure));
         tests.Add(new(Group, "TARGET-caster-excluded-unless-self", TargetCasterExcludedUnlessSelf));
+        tests.Add(new(Group, "JASS-named-function-name-buffer-persistent", NamedFunctionNameBufferPersistent));
+        tests.Add(new(Group, "NATIVE-persistent-string-registration", PersistentStringRegistration));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
+    /// <summary>具名 JASS 函数的函数名必须使用非托管持久缓冲区，避免 .NET GC 后回调失效。</summary>
+    private static void NamedFunctionNameBufferPersistent()
+    {
+        var source = CompilationTest.Read("War3Frame/Library/JassVM/JassVM.cs");
+        Check.That(source.Contains("PersistentFunctionNameAddresses")
+            && source.Contains("Marshal.StringToCoTaskMemUTF8(name)"),
+            "named JASS function name uses persistent unmanaged buffer");
+        Check.That(!source.Contains("fixed (byte* namePtr = utf8Bytes)"),
+            "named JASS function no longer passes GC-managed name buffer to native CreateFunction");
+    }
+
+    /// <summary>会被原生长期保存的注册字符串必须复用持久原生字符串对象。</summary>
+    private static void PersistentStringRegistration()
+    {
+        var first = War3.GetPersistentNativeString("wft-persistent-test");
+        var second = War3.GetPersistentNativeString("wft-persistent-test");
+        var other = War3.GetPersistentNativeString("wft-persistent-other");
+        Check.That(first != 0 && first == second, "same persistent string reuses cached native buffer");
+        Check.That(other != 0 && other != first, "different persistent strings use distinct native buffers");
+
+        var source = CompilationTest.Read("War3Frame/Library/Api/DzApi.cs");
+        Check.That(source.Contains("GetPersistentNativeString(func)") && source.Contains("GetPersistentNativeString(prefix)"),
+            "native event registration strings are passed as persistent native strings");
+    }
+
     private static void PendingTaskCancelledByCastMove()
     {
         var store = new EntityStore();
