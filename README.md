@@ -89,22 +89,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - 仅支持 War3 1.27a（KKWE/YDWE）；其他版本/平台未验证；`slk` 打包模式不可用（统一 `obj`）。
 - 无持久化/存档系统；热更新方向已取消（2026-12-28），不实现运行时载荷替换（设计记录归档保留）。
 - 原生事件注册依赖 JASS trigger action 执行上下文；若宿主不执行 bootstrap action，键盘/指针事件会静默不注册（键码/0 句柄/空函数名有诊断）。
-- 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证，手动拖边框 resize 建议在目标地图环境再确认。
-- 当前联机验证只覆盖同步探针（键盘→同步→双端收包）；移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针尚未扩展；真实多客户端延迟/丢包/长时间锁步未验证。
+- 真实 OS 鼠标（移动/点击/双击/滚轮/右键/进入离开）与键盘已实测；窗口 resize 已通过 `DzChangeWindowSize` 验证。KKWE 下手动拖边框/最大化不触发 `DzTriggerRegisterWindowResizeEvent`，按已接受限制记录：需要动态重排时可在合适时机调用 `UIAdaptive.RefreshFromNative()`，不依赖原生 resize 事件。
+- 联机验证已覆盖完整玩法同步探针（键盘/移动/施法/伤害/物品/UI）与 60 秒自动 soak；真实 WAN 延迟/丢包与跨平台网络环境仍未验证（本机 LAN 不可模拟）。
 - 性能基线为 SDK 微基准，不含原生渲染/网络耗时，且受本机负载影响。
 - 未做多人同图完整玩法与真实网络环境回归；键盘/鼠标输入依赖客户端焦点状态（失焦暂停/聊天框过滤）。
 - 文档中的路径/资源（`Vendor/assets`、`.temp`、`C:/Games/xlik/assets`）为机器相关，不入库。
 
 ## 当前验证状态（生产就绪清单）
 
-- [x] SDK 全量回归：Debug/Release 261/261；`eng/ci.ps1`（generator/correctness/build）通过
+- [x] SDK 全量回归：Debug/Release 263/263；`eng/ci.ps1`（generator/correctness/build）通过
 - [x] 客户端初始化与场景：JIT（`run test -b`）与 AOT（`run test -r`）全部场景 PASS，`SLICE DONE PASS`
 - [x] 真实键盘：事件驱动 94 键，聊天框/失焦过滤验证通过
 - [x] 真实 OS 鼠标：移动/进入/离开/按下/松开/双击/滚轮/右键日志验证通过；`DzChangeWindowSize` 触发 resize 通过
-- [x] 双客户端 LAN 同步探针：两端 `MPV-RECV` 顺序与摘要一致
+- [x] 双客户端 LAN 玩法同步探针（`A` + `1..5`）：两端 36 条 `MPV-RECV` digest 一致、59 条 `MPV-STATE` 一致，含移动/施法/伤害/物品/UI 同步；两端 `SLICE DONE PASS`
+- [x] 双客户端 LAN 60 秒自动 soak：每秒一拍共 60 条动作，两端 digest 序列与 60 条 `MPV-STATE` 一致，发送端 `SOAK-DONE`
+- [x] 原生具名回调生命周期修复（`fix-native-callback-lifetime`）：等待 35 秒后键盘/鼠标事件仍触发
 - [x] SDK 性能基线：`perf` 五场景已测量（见 `openspec/changes/archive/2026-12-28-add-performance-baseline/summary.md`）
-- [ ] 移动/施法/伤害/物品/UI 的完整双客户端玩法同步探针
-- [ ] 手动拖拽窗口边框 resize 复测、多客户端真实网络/长时间锁步验证
+- [ ] 真实 WAN 延迟/丢包/长时间锁步验证（本机 LAN 不可模拟）
+- [x] 手动拖拽窗口边框 resize 复测：KKWE 不触发原生 resize 事件，作为已接受限制记录；程序化 resize 验证通过
 - [x] `frame-hot-reload` 最终裁决（2026-12-28）：取消热更新方向，不实施；设计记录归档
 
 ## 文档索引

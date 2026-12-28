@@ -28,6 +28,10 @@ public static class MultiplayerProbeScenario
     private static string _uiValue = "none";
     private static bool _setupReady;
     private static string _lastState = string.Empty;
+    private static bool _soakActive;
+    private static int _soakStep;
+    private static float _soakNextAt;
+    private const int SoakSteps = 60;
 
     /// <summary>在 War3Init 前注册同步处理器并开启事件驱动键盘。</summary>
     public static void Register(JPlayer player)
@@ -94,6 +98,18 @@ public static class MultiplayerProbeScenario
 
     private static void OnKeyDown(UIKeyEvent keyEvent)
     {
+        if (keyEvent.Key == UIKey.D0)
+        {
+            if (!_soakActive)
+            {
+                _soakActive = true;
+                _soakStep = 0;
+                _soakNextAt = 0f;
+                Console.WriteLine($"SOAK-START pid={Environment.ProcessId} t={Game.TimeSpan:F2}");
+            }
+            return;
+        }
+
         var action = keyEvent.Key switch
         {
             UIKey.A => "key",
@@ -107,13 +123,38 @@ public static class MultiplayerProbeScenario
         if (action is null)
             return;
 
+        SendAction(action);
+    }
+
+    /// <summary>按当前本地玩家与递增序号发送一条探针动作消息。</summary>
+    private static void SendAction(string action)
+    {
         var localPlayer = JassApi.GetPlayerId(JassApi.GetLocalPlayer());
         var sequence = ++_sendSequence;
-        var data = action == "key"
-            ? SyncHelper.Encode("key", SyncHelper.EncodeInt(localPlayer), SyncHelper.EncodeInt(sequence))
-            : SyncHelper.Encode(action, SyncHelper.EncodeInt(localPlayer), SyncHelper.EncodeInt(sequence));
+        var data = SyncHelper.Encode(action, SyncHelper.EncodeInt(localPlayer), SyncHelper.EncodeInt(sequence));
         Console.WriteLine($"MPV-SEND pid={Environment.ProcessId} player={localPlayer} seq={sequence} data={data}");
         UISyncBridge.Send(Prefix, data);
+    }
+
+    /// <summary>长时锁步 soak：每秒发送一次动作，覆盖 cast/item/ui 同步与状态推进。</summary>
+    private static void UpdateSoak()
+    {
+        if (!_soakActive)
+            return;
+        if (Game.TimeSpan < _soakNextAt)
+            return;
+
+        if (_soakStep >= SoakSteps)
+        {
+            _soakActive = false;
+            Console.WriteLine($"SOAK-DONE pid={Environment.ProcessId} steps={_soakStep} t={Game.TimeSpan:F2}");
+            return;
+        }
+
+        _soakNextAt = Game.TimeSpan + 1f;
+        var action = _soakStep % 10 == 0 ? "cast" : _soakStep % 5 == 0 ? "item" : "ui";
+        SendAction(action);
+        _soakStep++;
     }
 
     private static void OnSyncReceived(JPlayer sender, string data)
@@ -195,6 +236,8 @@ public static class MultiplayerProbeScenario
             _setupReady = true;
             Console.WriteLine($"MPV-GAMEPLAY-READY pid={Environment.ProcessId} hero={_hero.Id} target={_target.Id}");
         }
+
+        UpdateSoak();
 
         var x = _hero.TryGetComponent<Position>(out var posX) ? MathF.Round(posX.x / 5f) * 5f : -1f;
         var y = _hero.TryGetComponent<Position>(out var posY) ? MathF.Round(posY.y / 5f) * 5f : -1f;
