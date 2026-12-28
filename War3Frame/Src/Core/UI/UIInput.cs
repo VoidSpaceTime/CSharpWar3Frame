@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Friflo.Engine.ECS;
 
 namespace War3Frame;
 
@@ -55,10 +56,11 @@ public static class UIInput
 
         // 各事件组独立探测：原版 1.27、KKWE、YDWE 暴露的 DzAPI 子集不同（例如 YDWE 有鼠标事件但没有按键事件）。
         // UI 输入属可选能力，缺失的组跳过，其余玩家、事件桥、同步与主计时器照常启动。
-        var hasPointer = HasNative("DzTriggerRegisterMouseEventByCode");
-        var hasMove = HasNative("DzTriggerRegisterMouseMoveEventByCode");
-        var hasWheel = HasNative("DzTriggerRegisterMouseWheelEventByCode") && HasNative("DzGetWheelDelta");
-        var hasResize = HasNative("DzTriggerRegisterWindowResizeEventByCode");
+        // 指针/移动/滚轮/缩放与按键一致，使用字符串函数名版注册（KKWE 下 ByCode 回调不触发）。
+        var hasPointer = HasNative("DzTriggerRegisterMouseEvent");
+        var hasMove = HasNative("DzTriggerRegisterMouseMoveEvent");
+        var hasWheel = HasNative("DzTriggerRegisterMouseWheelEvent") && HasNative("DzGetWheelDelta");
+        var hasResize = HasNative("DzTriggerRegisterWindowResizeEvent");
         var hasKey = HasNative("DzTriggerRegisterKeyEvent")
             && HasNative("DzGetTriggerKey")
             && HasNative("DzGetTriggerKeyPlayer")
@@ -67,43 +69,9 @@ public static class UIInput
         if (!hasPointer || !hasMove || !hasWheel || !hasResize || !hasKey)
             Console.WriteLine($"[War3Frame] DzAPI 部分事件不可用，已跳过：pointer={hasPointer} move={hasMove} wheel={hasWheel} resize={hasResize} key={hasKey}");
 
-        if (hasPointer)
-        {
-            RegisterButton(1, true, UIRawKind.LeftDown);
-            RegisterButton(1, false, UIRawKind.LeftUp);
-            RegisterButton(2, true, UIRawKind.RightDown);
-            RegisterButton(2, false, UIRawKind.RightUp);
-        }
-
-        if (hasMove)
-        {
-            if (TryCreateTrigger("鼠标移动") is { } move)
-            {
-                DzApi.DzTriggerRegisterMouseMoveEventByCode(move, true, () => EnqueuePointer(UIRawKind.Move, 0));
-                _triggers.Add(move);
-            }
-        }
-
-        if (hasWheel)
-        {
-            if (TryCreateTrigger("鼠标滚轮") is { } wheel)
-            {
-                DzApi.DzTriggerRegisterMouseWheelEventByCode(wheel, true, () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta()));
-                _triggers.Add(wheel);
-            }
-        }
-
-        if (hasResize)
-        {
-            if (TryCreateTrigger("窗口缩放") is { } resize)
-            {
-                DzApi.DzTriggerRegisterWindowResizeEventByCode(resize, true, () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime)));
-                _triggers.Add(resize);
-            }
-        }
-
         if (hasKey && EnableKeyEvents) RegisterKeys();
         else if (hasKey) Console.WriteLine("[War3Frame] 按键事件未启用（UIInput.EnableKeyEvents=false），鼠标输入不受影响");
+        RegisterPointerEventsDeferred(hasPointer, hasMove, hasWheel, hasResize);
     }
 
     /// <summary>探测原生函数是否可用；未命中返回 0。</summary>
@@ -343,13 +311,94 @@ public static class UIInput
     private static int ButtonOf(UIRawKind kind)
         => kind is UIRawKind.RightDown or UIRawKind.RightUp ? 2 : 1;
 
-    private static void RegisterButton(int button, bool down, UIRawKind kind)
+    private static readonly Action MouseLeftDownCallback = () => EnqueuePointer(UIRawKind.LeftDown, 0);
+    private static readonly Action MouseLeftUpCallback = () => EnqueuePointer(UIRawKind.LeftUp, 0);
+    private static readonly Action MouseRightDownCallback = () => EnqueuePointer(UIRawKind.RightDown, 0);
+    private static readonly Action MouseRightUpCallback = () => EnqueuePointer(UIRawKind.RightUp, 0);
+    private static readonly Action MouseMoveCallback = () => EnqueuePointer(UIRawKind.Move, 0);
+    private static readonly Action MouseWheelCallback = () => EnqueuePointer(UIRawKind.Wheel, DzApi.DzGetWheelDelta());
+    private static readonly Action WindowResizeCallback = () => UIInputQueue.Enqueue(new UIRawInput(UIRawKind.Resize, 0, 0, LocalPlayerIndex(), time: Game.AsyncTime));
+
+    /// <summary>延后到首个 Sync tick 注册指针事件，避免地图初始化回调中重入原生事件。</summary>
+    private static void RegisterPointerEventsDeferred(bool hasPointer, bool hasMove, bool hasWheel, bool hasResize)
     {
-        if (TryCreateTrigger("鼠标按键") is not { } trigger)
+        if (!hasPointer && !hasMove && !hasWheel && !hasResize)
             return;
 
-        DzApi.DzTriggerRegisterMouseEventByCode(trigger, button, down ? 1 : 0, true, () => EnqueuePointer(kind, 0));
+        Action<UpdateTick>? once = null;
+        once = _ =>
+        {
+            if (once != null)
+                Game.Tick -= once;
+            RegisterPointerEvents(hasPointer, hasMove, hasWheel, hasResize);
+        };
+        Game.Tick += once;
+    }
+
+    /// <summary>
+    /// 在 JASS trigger action 上下文中用字符串函数名版原生 API 注册指针/移动/滚轮/缩放事件（sync=false），
+    /// 回调只入队等待 Async tick 派发。
+    /// </summary>
+    private static void RegisterPointerEvents(bool hasPointer, bool hasMove, bool hasWheel, bool hasResize)
+    {
+        if (!hasPointer && !hasMove && !hasWheel && !hasResize)
+            return;
+
+        if (TryCreateTrigger("UI 输入注册") is not { } bootstrap)
+            return;
+
+        JassApi.TriggerAddAction(bootstrap, () =>
+        {
+            if (hasPointer)
+            {
+                RegisterMouseButton(1, true, "鼠标左键按下", MouseLeftDownCallback);
+                RegisterMouseButton(1, false, "鼠标左键松开", MouseLeftUpCallback);
+                RegisterMouseButton(2, true, "鼠标右键按下", MouseRightDownCallback);
+                RegisterMouseButton(2, false, "鼠标右键松开", MouseRightUpCallback);
+            }
+
+            if (hasMove && TryCreateTrigger("鼠标移动") is { } move && TryGetNamedCallback(MouseMoveCallback, out var moveName))
+            {
+                DzApi.DzTriggerRegisterMouseMoveEvent(move, false, moveName);
+                _triggers.Add(move);
+            }
+
+            if (hasWheel && TryCreateTrigger("鼠标滚轮") is { } wheel && TryGetNamedCallback(MouseWheelCallback, out var wheelName))
+            {
+                DzApi.DzTriggerRegisterMouseWheelEvent(wheel, false, wheelName);
+                _triggers.Add(wheel);
+            }
+
+            if (hasResize && TryCreateTrigger("窗口缩放") is { } resize && TryGetNamedCallback(WindowResizeCallback, out var resizeName))
+            {
+                DzApi.DzTriggerRegisterWindowResizeEvent(resize, false, resizeName);
+                _triggers.Add(resize);
+            }
+        });
+        JassApi.TriggerExecute(bootstrap);
+    }
+
+    private static void RegisterMouseButton(int button, bool down, string label, Action callback)
+    {
+        if (TryCreateTrigger(label) is not { } trigger)
+            return;
+
+        if (!TryGetNamedCallback(callback, out var name))
+            return;
+
+        DzApi.DzTriggerRegisterMouseEvent(trigger, button, down ? 1 : 0, false, name);
         _triggers.Add(trigger);
+    }
+
+    /// <summary>获取 UI 原生事件具名回调函数名；创建失败时输出诊断并返回 false。</summary>
+    private static bool TryGetNamedCallback(Action callback, out string name)
+    {
+        name = War3.GetOrCreateNamedCodeName(callback);
+        if (name.Length != 0)
+            return true;
+
+        Console.WriteLine("[War3Frame] 创建 UI 原生事件具名回调失败，已跳过该组");
+        return false;
     }
 
     /// <summary>创建输入触发器并登记句柄；返回 0 句柄时输出诊断并返回 null，调用方跳过注册。</summary>
@@ -440,8 +489,8 @@ public static class UIInput
         if (!UIRuntime.NativeReady) return;
         var width = Math.Max(1, DzApi.DzGetClientWidth());
         var height = Math.Max(1, DzApi.DzGetClientHeight());
-        var x = DzApi.DzGetMouseXRelative() / width * 0.8f;
-        var y = DzApi.DzGetMouseYRelative() / height * 0.6f;
+        var x = (float)DzApi.DzGetMouseXRelative() / width * 0.8f;
+        var y = (float)DzApi.DzGetMouseYRelative() / height * 0.6f;
         UIInputQueue.Enqueue(new UIRawInput(kind, x, y, player, wheel, time: Game.AsyncTime));
     }
 

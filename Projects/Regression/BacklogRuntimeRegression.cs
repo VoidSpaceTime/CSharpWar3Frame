@@ -57,6 +57,7 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "UI-key-without-root-dropped", UiKeyWithoutRootDropped));
         tests.Add(new(Group, "UI-key-table-matches-xlik", UiKeyTableMatchesXlik));
         tests.Add(new(Group, "UI-key-event-registration-path", UiKeyEventRegistrationPath));
+        tests.Add(new(Group, "UI-pointer-event-registration-path", UiPointerEventRegistrationPath));
         tests.Add(new(Group, "UI-key-polling-without-native", UiKeyPollingWithoutNative));
         tests.Add(new(Group, "SYNC-decode-validation", SyncDecodeValidation));
         tests.Add(new(Group, "SYNC-malformed-message-dropped", SyncMalformedMessageDropped));
@@ -1256,6 +1257,25 @@ internal static class BacklogRuntimeRegression
             && source.Contains("HasNative(\"DzIsChatBoxOpen\")"),
             "key event probes required native functions");
         Check.That(!source.Contains("PollKeys"), "keyboard polling loop is removed");
+    }
+
+    /// <summary>指针/移动/滚轮/缩放与键盘一致：字符串函数名版注册、sync=false、trigger action 上下文，不使用 ByCode。</summary>
+    private static void UiPointerEventRegistrationPath()
+    {
+        var source = CompilationTest.Read("War3Frame/Src/Core/UI/UIInput.cs");
+        Check.That(!source.Contains("DzApi.DzTriggerRegisterMouseEventByCode(")
+            && !source.Contains("DzApi.DzTriggerRegisterMouseMoveEventByCode(")
+            && !source.Contains("DzApi.DzTriggerRegisterMouseWheelEventByCode(")
+            && !source.Contains("DzApi.DzTriggerRegisterWindowResizeEventByCode("),
+            "pointer events never use ByCode native registration");
+        Check.That(source.Contains("DzApi.DzTriggerRegisterMouseEvent(trigger, button, down ? 1 : 0, false, name)")
+            && source.Contains("DzApi.DzTriggerRegisterMouseMoveEvent(move, false, moveName)")
+            && source.Contains("DzApi.DzTriggerRegisterMouseWheelEvent(wheel, false, wheelName)")
+            && source.Contains("DzApi.DzTriggerRegisterWindowResizeEvent(resize, false, resizeName)"),
+            "pointer events register via string function-name api with sync=false");
+        Check.That(source.Contains("RegisterPointerEvents(")
+            && source.Contains("TryGetNamedCallback(MouseMoveCallback"),
+            "pointer registration uses shared named callbacks");
     }
 
     /// <summary>原生未就绪时 IsKeyDown 安全返回 false。</summary>
