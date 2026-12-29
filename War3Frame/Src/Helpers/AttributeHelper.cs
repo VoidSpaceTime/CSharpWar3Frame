@@ -175,6 +175,43 @@ public static partial class AttributeHelper
         return attr;
     }
 
+    /// <summary>属性按修改器汇总后的计算结果（与 AttrCalculationSystem 共用同一公式）。</summary>
+    public readonly record struct ComputedAttrValue(float FlatBonus, float PercentBonus, float FinalValue, bool HasIncoming);
+
+    /// <summary>
+    /// 按属性实体当前修改器计算最终值：公式 (base + flat) * (1 + percentAdd) * percentMul。
+    /// AttrCalculationSystem 与 AttackPreset 等写入方共用，避免重复实现公式。
+    /// </summary>
+    public static ComputedAttrValue ComputeAttrValue(Entity attrEntity, float baseValue)
+    {
+        float flatSum = 0f;
+        float percentAddSum = 0f;
+        float percentMulProduct = 1f;
+        var hasIncoming = false;
+        foreach (var link in attrEntity.GetIncomingLinks<ModifyTarget>())
+        {
+            hasIncoming = true;
+            var modEntity = link.Entity;
+            if (!modEntity.TryGetComponent<ModifyValue>(out var mod))
+                continue;
+            switch (mod.modifyType)
+            {
+                case ModifyType.Flat:
+                    flatSum += mod.value;
+                    break;
+                case ModifyType.PercentAdd:
+                    percentAddSum += mod.value;
+                    break;
+                case ModifyType.PercentMul:
+                    percentMulProduct *= 1f + mod.value;
+                    break;
+            }
+        }
+
+        var finalValue = (baseValue + flatSum) * (1f + percentAddSum) * percentMulProduct;
+        return new ComputedAttrValue(flatSum, percentAddSum, finalValue, hasIncoming);
+    }
+
     /// <summary>获取 entity 某属性的最终值</summary>
     // 直接读取最终值；用于再计算、同步和恢复等热路径。
     public static float GetFinalValue(Entity entity, int typeId)

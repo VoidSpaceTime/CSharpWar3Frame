@@ -17,7 +17,7 @@
 
 ## What Changes
 
-新增两个框架级 Helper 静态类（不新增系统/组件/事件/原生调用，全部组合现有 Builder 与现成组件）：
+新增两个框架级 Helper 静态类（不调用原生 API；仅针对 Polymorph 模型覆盖与被动贡献补充独立 ECS 步骤/组件与 `UnitFormEffectSystem`，其余组合现有 Builder 与现成组件）：
 
 ### 1. `War3Frame/Src/Helpers/AbilityPreset.cs`（技能预设）
 
@@ -31,10 +31,10 @@
 | `SingleTargetHeal(templateName, heal, range, cooldown, manaCost, castPoint, backswing)` | Unit | `HealAmount` + `OnEffect Heal` |
 | `UnitControl(templateName, control, duration, range, cooldown, manaCost, castPoint, backswing)` | Unit | `ControlKind`：`Stun`/`Root`/`Silence`/`Disarm`；前三种写入现有控制属性（`Stun` 走暂停+可选眩晕特效，`Root` 投影移速 0，`Silence` 原生禁用施法），`Disarm` 写 `NoAttack` 走现有 `DzUnitDisableAttack`；`ReplaceIfLonger` |
 | `AreaControl(templateName, control, duration, radius, range, cooldown, manaCost, castPoint, backswing)` | Point | `Area(EnemyAlive)` + 对应控制步骤 |
-| `Polymorph(templateName, polymorphModel, restoreModel, duration, slowPercent, range, cooldown, manaCost, castPoint, backswing)` | Unit | 组合 `NoAttack` 缴械 Buff + `Silence` Buff + `MoveSpeed` 减速 Buff + `UnitFormState` 模型覆盖（由 `add-native-combat-projections` 投影）；`restoreModel` 必填；变形期间禁攻与沉默（视觉 UI 后续） |
+| `Polymorph(templateName, polymorphModel, restoreModel, duration, slowPercent, range, cooldown, manaCost, castPoint, backswing)` | Unit | 组合 `NoAttack` 缴械 Buff + `Silence` Buff + `MoveSpeed` 减速 Buff + 独立 `UnitForm` 效果步骤（`UnitFormState` 来源绑定 `:form` Buff 实体，由 `add-native-combat-projections` 投影）；`restoreModel` 必填；变形期间禁攻与沉默（视觉 UI 后续） |
 | `ChainLightning(templateName, damage, damageType, jumps, decay, radius, range, cooldown, manaCost, castPoint, backswing, lightningCode, lightningColor, lightningDuration)` | Unit | 复用 `add-native-combat-projections` 的 ECS 链式结算与 `LightningVisualRequest`；预设只写链式效果请求，不直接调用 `AddLightningEx` |
 | `DamageOverTime(templateName, duration, tickValue, tickInterval, range, cooldown, manaCost, castPoint, backswing)` | Unit | `DoT` 便捷步骤（`templateName:dot`，`tickActionId="DealDamage"`） |
-| `SelfBuff(templateName, buffId, duration, attrTypeId, modifyType, value, cooldown, backswing)` | None | 无目标 `Buff` 自身增益，默认 `RefreshDuration` |
+| `SelfBuff(templateName, buffId, duration, attrTypeId, modifyType, value, cooldown, backswing)` | Self | 自身 `Buff` 增益（施法时绑定施法者），默认 `RefreshDuration` |
 | `ChanneledDamage(templateName, duration, tickInterval, damage, damageType, range, cooldown, manaCost, castPoint, backswing)` | Point | `Channel(duration, tickInterval)` + `OnChannelTick` 单体或点目标伤害 |
 | `PassiveAttribute(templateName, attrTypeId, modifyType, value)` | None | 非槽位被动属性贡献：写入 `AbilityBase` + `AttributeContributionEntry`，供 `AbilitySlotHelper` 挂载 |
 
@@ -45,8 +45,9 @@
 - `templateName`/`buffId` 非空；`damage`/`heal`/`radius`/`duration`/`tickInterval`/`speed` 等必须为正；`cooldown`/`manaCost`/`castPoint`/`backswing` 允许 0；非法参数抛 `ArgumentException`/`ArgumentOutOfRangeException`。
 - 预设只负责标准骨架与默认 `EnemyAlive` 筛选；不内置任何贴图/音效/特效模型路径（避免绑定具体资源），由调用方追加 `Effect(...)` 或传入可选 `stunEffectModel` / `lightningCode` / 变形模型参数。
 - `Polymorph` 必须显式给出 `polymorphModel` 与 `restoreModel`；缺失时抛参数异常。`ChainLightning` 的闪电代码/颜色/时长由参数传入，缺省值由调用方或后续配置决定，不在 Helper 内硬编码资源路径。
-- 所有预设使用 `AbilityHelper.*` 属性 ID 与 `AbilityValue.AbilityStat(...)`，因此 `BuildTo` 后仍可按等级成长；调用方可在返回 Builder 上追加 `Experience`/`MaxLevel`/额外 `OnEffect` 步骤。
+- 伤害、治疗、半径、控制/变形时长等数值使用 `AbilityHelper.*` 属性 ID 与 `AbilityValue.AbilityStat(...)`，覆盖对应 `LevelValue` 后仍可按等级成长；DoT 每跳伤害、`SelfBuff` 贡献值与 `PassiveAttribute` 贡献值为固定数值。调用方可在返回 Builder 上追加 `Experience`/`MaxLevel`/额外 `OnEffect` 步骤（同触发点合并进同一效果链；同类结算步骤仍受单组件承载限制）。
 - 预设内部创建的 Buff/DOT ID 采用 `${templateName}:...` 前缀，避免不同技能间冲突。
+- 实现补充（不调用原生 API；为组合型效果补充独立 ECS 步骤/组件）：`Polymorph` 的模型覆盖不进入通用 Buff 字段，而是在 `EffectChainBuilder` 增加独立 `UnitForm(attrTypeId, buffId, model, restoreModel)` 步骤（`EffectStepKind.UnitForm` + `UnitFormEffectStepSpec` + `UnitFormEffectData`），由新增 `UnitFormEffectSystem`（order 129，位于 BuffApplyResolve 127 之后）消费：以指定 `(buffId, attrTypeId)` 且带 `BuffEffectOrigin.effect == 当前效果实体` 的 Buff 实体为来源调用 `UnitFormHelper.Apply`（仅本次效果实际新建/替换的 Buff 才写入 `BuffEffectOrigin`；`ReplaceIfLonger` 拒绝/刷新、同帧长短竞争与跨来源覆盖均按来源标记判断，不推断当前形态；到期/驱散由现有 `UnitFormLifecycleSystem` 收敛）；通用 `BuffEffectStepSpec`/`ApplyBuffData`/`BuffApplyRequest` 不再携带变形字段；同一效果多个 Buff 步骤收拢到 `ApplyBuffData.buffSteps` 逐条生成请求（替代单 Buff 字段覆盖，旧直接挂 `ApplyBuffData` 仍保留 `duration/value` 兜底）。`AbilitySpecBuilder` 增加 `AttributeContribution` 供 `PassiveAttribute` 写入 `AttributeContributionEntry`，`OnEffect` 同触发点改为克隆并合并进同一效果链（同时合并回调返回的独立 Builder 步骤，不修改共享 `Behavior(...)` 规格）。`EffectChainBuilder.ChainLightning` 增加颜色分量参数并透传到 `LightningVisualRequest`（未显式配置颜色的旧数据回退白色）。`AbilityTargetType` 增加 `Self` 成员并由 `CastRequestSystem` 解析为施法者目标，使 `SelfBuff` 正常生效（不改变既有 `None` 目标语义）；`ProjectileDamage`/`ChanneledDamage` 在 `radius = 0` 时使用 Unit 目标并拒绝 `Linear` 轨迹的弹道预设；`ProjectileDamage` 为弹道设置独立飞行时限（`EffectFormulaIds.AbilityProjectileLifetime`：发射时按技能最终 `Range`/`ProjectileSpeed` 计算 `max(1, Range/ProjectileSpeed*4)` 秒并钳制在 `[1, 600]` 秒有限区间；最终射程或弹速无效（含被覆盖为 0、NaN、无穷）时仍返回至少 1 秒兜底时限；弹道飞行解析只对非有限结果回退安全值，未知公式等配置错误继续抛出而不静默移除回收条件；`maxDistance` 公式算出非有限值时标记 `ProjectileData.maxDistanceInvalid`，在推进轨迹和判定到达之前直接进入过期回收，保留有效配置下的同帧到达优先规则；弹道视觉清理仅销毁 `ProjectileVisualOwner` 指向当前弹道的克隆视觉，不误删共享视觉模板），防止追踪弹道永不回收且随射程/弹速成长更新。`AbilitySpecBuilder.BuildTo` 对 `AbilitySpec` 与行为列表做快照隔离，避免同一 Builder 多次构建后追加 `OnEffect` 串改已构建技能。新增 `AttributeHelper.ComputeAttrValue` 作为属性最终值唯一公式，`AttrCalculationSystem` 与 `AttackPreset` 共用；`AttackPreset` 切换攻击属性时按当前修改器用该共享函数同步计算 `finalValue`，保证首击立即读到新值。
 - 技能/攻击预设只操作 ECS 状态与请求组件；眩晕暂停/特效、Root 移速、闪电连线、变形模型、缴械原生开关由 `add-native-combat-projections` 的 Native 层负责。
 
 ### 2. `War3Frame/Src/Helpers/AttackPreset.cs`（攻击预设）
@@ -79,8 +80,8 @@
 
 | 区域 | 影响 |
 |---|---|
-| `War3Frame/` | 新增 `Src/Helpers/AbilityPreset.cs`、`Src/Helpers/AttackPreset.cs`；无新系统/组件/事件 |
-| `War3Frame.Generator/` | 不影响：不新增模板特性/生成器输入，预设是普通静态 Helper |
+| `War3Frame/` | 新增 `Src/Helpers/AbilityPreset.cs`、`Src/Helpers/AttackPreset.cs`；组合型效果新增 `EffectStepKind.UnitForm`/`UnitFormEffectData`/`BuffEffectOrigin`/`UnitFormEffectSystem`（order 129）与 `AttributeHelper.ComputeAttrValue` 共享公式；既有 Buff/Builder 管线按方案 B 调整 |
+| `War3Frame.Generator/` | 不影响：不新增模板特性/生成器输入；`UnitFormEffectSystem` 通过现有 `[SystemRegister]` 自动注册 |
 | `FrameBuild/` | 不影响：无新项目、无新依赖、无构建脚本变化 |
 | `CSharpWar3Frame/` | 不影响：CLI 入口不感知 Helper 预设 |
 | `Projects/Regression/` | 新增预设库回归文件与用例；其余测试不受影响 |

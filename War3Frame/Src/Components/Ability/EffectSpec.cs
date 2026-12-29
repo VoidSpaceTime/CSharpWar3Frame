@@ -23,6 +23,9 @@ public static class EffectFormulaIds
 
     /// <summary>读取目标单位的属性最终值。</summary>
     public const string TargetAttrFinal = "target.attr.final";
+
+    /// <summary>按技能最终 Range/ProjectileSpeed 计算弹道独立飞行时限（max(至少1秒, Range/ProjectileSpeed*4)）。</summary>
+    public const string AbilityProjectileLifetime = "ability.projectile.lifetime";
 }
 
 /// <summary>
@@ -91,7 +94,9 @@ public enum EffectStepKind
     LineSearch,
     GroundAreaCreate,
     ChainLightning,
-    EffectVisual
+    EffectVisual,
+    /// <summary>单位模型形态覆盖步骤：独立 effect payload，来源绑定到指定 ID 的 Buff 实体生命周期。</summary>
+    UnitForm
 }
 
 /// <summary>
@@ -142,6 +147,7 @@ public struct EffectStepSpec
     public GroundAreaCreateEffectStepSpec groundAreaCreate;
     public ChainLightningEffectStepSpec chainLightning;
     public EffectVisualStepSpec effectVisual;
+    public UnitFormEffectStepSpec unitForm;
 
     public static EffectStepSpec Damage(DamageEffectStepSpec damage)
     {
@@ -226,6 +232,16 @@ public struct EffectStepSpec
             effectVisual = effectVisual
         };
     }
+
+    /// <summary>创建单位形态覆盖步骤（模型覆盖来源绑定指定 Buff 实体的生命周期）。</summary>
+    public static EffectStepSpec UnitForm(UnitFormEffectStepSpec unitForm)
+    {
+        return new EffectStepSpec
+        {
+            kind = EffectStepKind.UnitForm,
+            unitForm = unitForm
+        };
+    }
 }
 
 public struct DamageEffectStepSpec
@@ -270,6 +286,15 @@ public struct BuffEffectStepSpec
     public BuffTag tags;
     /// <summary>Buff 实体类型（Attribute/Tick/PureTag）；DoT 用 Tick 型不产生属性贡献。</summary>
     public BuffKind kind;
+}
+
+/// <summary>单位形态覆盖步骤：模型/恢复模型与关联 Buff ID（形态来源绑定到该 Buff 实体）。</summary>
+public struct UnitFormEffectStepSpec
+{
+    public string buffId;
+    public int attrTypeId;
+    public string model;
+    public string restoreModel;
 }
 
 public struct AreaSearchEffectStepSpec
@@ -324,6 +349,12 @@ public struct ChainLightningEffectStepSpec
     public float fallbackRadius;
     public string lightningCode;
     public float lightningDuration;
+    public float lightningRed;
+    public float lightningGreen;
+    public float lightningBlue;
+    public float lightningAlpha;
+    /// <summary>是否显式配置颜色；false 时（直接构造步骤未填颜色）使用默认白色。</summary>
+    public bool hasColor;
 }
 
 public struct ProjectileEffectStepSpec

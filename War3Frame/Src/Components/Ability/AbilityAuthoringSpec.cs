@@ -1,4 +1,5 @@
 ﻿using Friflo.Engine.ECS;
+using War3Frame.Components;
 
 namespace War3Frame;
 
@@ -138,6 +139,9 @@ public sealed class AbilitySpec
 
     /// <summary>周期被动触发间隔（秒）；&gt; 0 时 BuildTo 会挂 AbilityPeriodicState。</summary>
     public float periodicInterval;
+
+    /// <summary>可选被动属性贡献；非空时 BuildTo 写入 AttributeContributionEntry 供 AbilitySlotHelper 挂载生效。</summary>
+    public AttributeContributionEntry? attributeContribution;
 }
 
 /// <summary>周期被动计时状态：挂在 ability 实体上，由周期触发系统推进。</summary>

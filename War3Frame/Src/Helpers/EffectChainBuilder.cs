@@ -10,11 +10,20 @@ namespace War3Frame.Helpers;
 public sealed class EffectChainBuilder
 {
     // Builder 面向配置/编辑器友好的效果链描述；普通技能尽量使用 statId + formulaId + 参数表。
-    private readonly EffectSpec _spec = new();
+    private readonly EffectSpec _spec;
 
     private EffectChainBuilder()
     {
+        _spec = new EffectSpec();
     }
+
+    private EffectChainBuilder(EffectSpec existing)
+    {
+        _spec = existing;
+    }
+
+    /// <summary>包装已有 EffectSpec 继续追加步骤（供 AbilitySpecBuilder 合并同一触发点的效果链）。</summary>
+    internal static EffectChainBuilder Continue(EffectSpec existing) => new(existing);
 
     /// <summary>
     /// 创建一个空效果链，后续按调用顺序追加 step。
@@ -135,6 +144,19 @@ public sealed class EffectChainBuilder
     {
         return Buff(buffId, duration.EffectValue, attrTypeId, modifyType, value.EffectValue, refreshBehavior,
             icon, tickInterval, tickActionId, tickValue, tags, kind);
+    }
+
+    /// <summary>追加单位形态覆盖步骤：绑定到本次效果新建/替换的 (buffId, attrTypeId) Buff 生命周期（不混入通用 Buff 字段）。</summary>
+    public EffectChainBuilder UnitForm(int attrTypeId, string buffId, string model, string restoreModel)
+    {
+        _spec.steps.Add(EffectStepSpec.UnitForm(new UnitFormEffectStepSpec
+        {
+            buffId = buffId,
+            attrTypeId = attrTypeId,
+            model = model,
+            restoreModel = restoreModel
+        }));
+        return this;
     }
 
     /// <summary>
@@ -350,7 +372,8 @@ public sealed class EffectChainBuilder
     public EffectChainBuilder ChainLightning(EffectValueSpec damage, DamageType damageType = DamageType.Magical,
         DamageSrc damageSrc = DamageSrc.Skill, int maxJumps = 4, float decay = 0.85f,
         EffectValueSpec radius = default, float fallbackRadius = 0f,
-        string lightningCode = "", float lightningDuration = 0.2f)
+        string lightningCode = "", float lightningDuration = 0.2f,
+        float red = 1f, float green = 1f, float blue = 1f, float alpha = 1f)
     {
         _spec.steps.Add(EffectStepSpec.ChainLightning(new ChainLightningEffectStepSpec
         {
@@ -363,17 +386,23 @@ public sealed class EffectChainBuilder
             radius = radius,
             fallbackRadius = fallbackRadius,
             lightningCode = lightningCode,
-            lightningDuration = lightningDuration
+            lightningDuration = lightningDuration,
+            lightningRed = red,
+            lightningGreen = green,
+            lightningBlue = blue,
+            lightningAlpha = alpha,
+            hasColor = true
         }));
         return this;
     }
 
     public EffectChainBuilder ChainLightning(AbilityValue damage, DamageType damageType = DamageType.Magical,
         DamageSrc damageSrc = DamageSrc.Skill, int maxJumps = 4, float decay = 0.85f,
-        AbilityValue radius = default, string lightningCode = "", float lightningDuration = 0.2f)
+        AbilityValue radius = default, string lightningCode = "", float lightningDuration = 0.2f,
+        float red = 1f, float green = 1f, float blue = 1f, float alpha = 1f)
     {
         return ChainLightning(damage.EffectValue, damageType, damageSrc, maxJumps, decay,
-            radius.EffectValue, 0f, lightningCode, lightningDuration);
+            radius.EffectValue, 0f, lightningCode, lightningDuration, red, green, blue, alpha);
     }
 
     /// <summary>

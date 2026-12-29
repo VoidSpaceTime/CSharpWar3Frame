@@ -1,4 +1,5 @@
 ﻿using Friflo.Engine.ECS;
+using War3Frame.Components;
 
 namespace War3Frame.Helpers;
 
@@ -145,6 +146,21 @@ public sealed class AbilitySpecBuilder
     }
 
     /// <summary>
+    /// 设置被动属性贡献；BuildTo 时写入 AttributeContributionEntry，挂载到技能槽后按属性贡献层生效。
+    /// </summary>
+    public AbilitySpecBuilder AttributeContribution(int attrTypeId, ModifyType modifyType, float value, int priority = 0)
+    {
+        _spec.attributeContribution = new AttributeContributionEntry
+        {
+            attrTypeId = attrTypeId,
+            modifyType = modifyType,
+            value = value,
+            priority = priority
+        };
+        return this;
+    }
+
+    /// <summary>
     /// 添加完整行为规格，适合需要显式控制触发时机和流程的技能。
     /// </summary>
     public AbilitySpecBuilder Behavior(AbilityBehaviorSpec behavior)
@@ -154,10 +170,32 @@ public sealed class AbilitySpecBuilder
     }
 
     /// <summary>
-    /// 添加技能真正生效点触发的效果链。
+    /// 添加技能真正生效点触发的效果链；同一技能已有 OnEffect 时把步骤合并进同一效果链（运行时只取第一条 OnEffect）。
+    /// 注意：同一效果内同类结算步骤（如两个 Damage）仍受单组件承载限制，建议追加不同类别步骤或使用 OnFinished。
     /// </summary>
     public AbilitySpecBuilder OnEffect(Func<EffectChainBuilder, EffectChainBuilder> configure)
     {
+        for (var i = 0; i < _spec.behaviors.Count; i++)
+        {
+            var behavior = _spec.behaviors[i];
+            if (behavior.trigger != AbilityBehaviorTrigger.OnEffect || behavior.effect == null)
+                continue;
+
+            // 克隆原效果链与行为对象，避免原地修改通过 Behavior(...) 共享给其他技能的 EffectSpec/行为实例。
+            var merged = new EffectSpec();
+            merged.steps.AddRange(behavior.effect.steps);
+            var builder = EffectChainBuilder.Continue(merged);
+            var returned = configure(builder);
+            if (returned != null && !ReferenceEquals(returned, builder))
+                merged.steps.AddRange(returned.Build().steps);
+            _spec.behaviors[i] = new AbilityBehaviorSpec
+            {
+                trigger = AbilityBehaviorTrigger.OnEffect,
+                effect = merged
+            };
+            return this;
+        }
+
         return AddEffectBehavior(AbilityBehaviorTrigger.OnEffect, configure);
     }
 
@@ -259,12 +297,43 @@ public sealed class AbilitySpecBuilder
     }
 
     /// <summary>
-    /// 将技能规格写入现有 ability entity。
+    /// 将技能规格写入现有 ability entity；写入前对 spec 做快照，后续在同一 Builder 上追加修改不影响已构建技能。
     /// </summary>
     public Entity BuildTo(Entity ability, int level)
     {
-        Apply(ability, level, _spec);
+        Apply(ability, level, Snapshot(_spec));
         return ability;
+    }
+
+    /// <summary>复制构建规格与行为列表，隔离同一 Builder 多次 BuildTo 及后续 OnEffect 追加。</summary>
+    private static AbilitySpec Snapshot(AbilitySpec source)
+    {
+        var copy = new AbilitySpec
+        {
+            templateName = source.templateName,
+            name = source.name,
+            description = source.description,
+            targetType = source.targetType,
+            experience = source.experience,
+            maxLevel = source.maxLevel,
+            castPoint = source.castPoint,
+            backswing = source.backswing,
+            channelDuration = source.channelDuration,
+            channelTickInterval = source.channelTickInterval,
+            periodicInterval = source.periodicInterval,
+            attributeContribution = source.attributeContribution
+        };
+        foreach (var pair in source.baseValues)
+            copy.baseValues[pair.Key] = pair.Value;
+        foreach (var behavior in source.behaviors)
+        {
+            copy.behaviors.Add(new AbilityBehaviorSpec
+            {
+                trigger = behavior.trigger,
+                effect = behavior.effect
+            });
+        }
+        return copy;
     }
 
     private AbilitySpecBuilder AddEffectBehavior(AbilityBehaviorTrigger trigger,
@@ -300,6 +369,8 @@ public sealed class AbilitySpecBuilder
             ability.AddComponent(spec.experience.Value);
 
         ability.AddComponent(new AbilitySpecData { spec = spec });
+        if (spec.attributeContribution.HasValue)
+            ability.AddComponent(spec.attributeContribution.Value);
         if (spec.periodicInterval > 0f)
         {
             ability.AddComponent(new AbilityPeriodicState

@@ -95,4 +95,10 @@ public struct ChainLightningEffectData : IComponent
     public float fallbackRadius;
     public string lightningCode;
     public float lightningDuration;
+    public float red;
+    public float green;
+    public float blue;
+    public float alpha;
+    /// <summary>是否显式配置颜色；false 时使用默认白色，避免旧直接构造数据变成透明。</summary>
+    public bool hasColor;
 }

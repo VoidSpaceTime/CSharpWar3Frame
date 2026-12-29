@@ -35,6 +35,8 @@ public struct BuffApplyRequest : IComponent
 {
     public Entity source;
     public Entity target;
+    /// <summary>发起本次 Buff 请求的效果实体；用于把新建/替换的 Buff 归属关联回发起效果。</summary>
+    public Entity effectEntity;
     public string buffId;
     public float duration;
     public int attrTypeId;

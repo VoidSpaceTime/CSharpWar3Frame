@@ -118,6 +118,28 @@ public struct ApplyBuffData : IComponent
     public BuffTag tags;
     /// <summary>Buff 实体类型（Attribute/Tick/PureTag）。</summary>
     public BuffKind kind;
+    /// <summary>同一效果内多个 Buff 步骤：非空时按列表逐条施加，忽略上面的单 Buff 字段。</summary>
+    public List<BuffEffectStepSpec>? buffSteps;
+}
+
+/// <summary>
+/// 单位形态覆盖效果 payload：独立于通用 Buff 管线，由 UnitFormEffectSystem 消费并在目标上写 UnitFormState。
+/// 来源绑定到 buffId 对应的 Buff 实体，Buff 到期/驱散后自动清理。
+/// </summary>
+public struct UnitFormEffectData : IComponent
+{
+    public string buffId;
+    public int attrTypeId;
+    public string model;
+    public string restoreModel;
+}
+
+/// <summary>
+/// Buff 由哪个效果实体新建/替换产生的关联标记：仅新建/替换时写入，供 UnitFormEffectSystem 等订阅者判断本次效果是否真正被接受。
+/// </summary>
+public struct BuffEffectOrigin : IComponent
+{
+    public Entity effect;
 }
 
 [Flags]
@@ -330,6 +352,8 @@ public struct ProjectileData : IComponent
     public float arrivalThreshold;
     public EffectValueSpec maxDistanceValue;
     public float maxDistance;
+    /// <summary>配置的 maxDistance 公式算出非有限值：该弹道直接进入过期回收，避免 0 上限变成无限飞行。</summary>
+    public bool maxDistanceInvalid;
     public EffectValueSpec hitRadiusValue;
     public float hitRadius;
     public TargetFilter hitFilter;

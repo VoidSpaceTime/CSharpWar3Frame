@@ -133,6 +133,7 @@ public sealed class ItemUseSystem : QuerySystem<ItemUseRequest>
         switch (requestedTarget.kind)
         {
             case AbilityTargetType.None:
+            case AbilityTargetType.Self:
                 if (!TryGetFinitePosition(user, out var userPosition))
                     return false;
 
@@ -192,6 +193,7 @@ public sealed class ItemUseSystem : QuerySystem<ItemUseRequest>
     /// </summary>
     private static bool IsCompatibleTarget(AbilityTargetType itemTarget, AbilityTargetType abilityTarget)
     {
-        return itemTarget == abilityTarget;
+        return itemTarget == abilityTarget
+               || (abilityTarget == AbilityTargetType.Self && itemTarget == AbilityTargetType.None);
     }
 }

@@ -91,8 +91,12 @@ public class ChainLightningEffectSystem : QuerySystem<ChainLightningEffectData, 
 
             if (!string.IsNullOrWhiteSpace(data.lightningCode))
             {
+                var red = data.hasColor ? data.red : 1f;
+                var green = data.hasColor ? data.green : 1f;
+                var blue = data.hasColor ? data.blue : 1f;
+                var alpha = data.hasColor ? data.alpha : 1f;
                 ChainLightningHelper.CreateVisual(effectEntity.Store, previous, current,
-                    data.lightningCode, data.lightningDuration);
+                    data.lightningCode, data.lightningDuration, red, green, blue, alpha);
             }
             previous = current;
         }

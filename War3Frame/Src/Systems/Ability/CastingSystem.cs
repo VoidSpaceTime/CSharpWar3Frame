@@ -66,6 +66,10 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>
             unit.RemoveComponent<MoveChainDepth>();
         }
 
+        // 自身目标技能（Self）始终以施法者为目标（忽略调用方传入的其他单位），且原地施放不走位。
+        if (abilityBase.targetType == AbilityTargetType.Self)
+            request.targetUnit = unit;
+
         var targetX = request.targetX;
         var targetY = request.targetY;
         if (!request.targetUnit.IsNull && request.targetUnit.TryGetComponent<Position>(out var targetPos))

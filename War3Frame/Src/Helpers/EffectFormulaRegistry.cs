@@ -44,6 +44,7 @@ public static class EffectFormulaRegistry
         Register(EffectFormulaIds.OwnerAttrFinal, ResolveOwnerAttrFinal);
         Register(EffectFormulaIds.CasterAttrFinal, ResolveCasterAttrFinal);
         Register(EffectFormulaIds.TargetAttrFinal, ResolveTargetAttrFinal);
+        Register(EffectFormulaIds.AbilityProjectileLifetime, ResolveAbilityProjectileLifetime);
     }
 
     public static void Register(string formulaId, EffectFormulaFunc formula)
@@ -101,6 +102,54 @@ public static class EffectFormulaRegistry
         AbilityEffectContext effectContext, EffectValueSpec value, float fallbackValue)
     {
         return Resolve(caster, ability, target, effectEntity, effectContext, value, () => fallbackValue);
+    }
+
+    /// <summary>
+    /// 解析弹道数值：仅把“公式算出非有限值”回退为 fallback；
+    /// 未知公式/缺少参数等配置或执行错误继续抛出，避免静默撤掉回收条件。
+    /// </summary>
+    public static float ResolveFiniteFallback(Entity caster, Entity ability, Entity target, Entity effectEntity,
+        EffectValueSpec value, float fallbackValue)
+        => ResolveFiniteFallback(caster, ability, target, effectEntity, value, fallbackValue, out _);
+
+    /// <summary>同 <see cref="ResolveFiniteFallback(Entity,Entity,Entity,Entity,EffectValueSpec,float)"/>，并返回是否因非有限结果回退。</summary>
+    public static float ResolveFiniteFallback(Entity caster, Entity ability, Entity target, Entity effectEntity,
+        EffectValueSpec value, float fallbackValue, out bool nonFinite)
+    {
+        nonFinite = false;
+        if (!value.hasValue)
+            return fallbackValue;
+
+        var formulaId = value.formulaId;
+        if (string.IsNullOrWhiteSpace(formulaId))
+        {
+            if (value.hasStatId)
+                formulaId = EffectFormulaIds.StatFinal;
+            else if (value.hasAmount)
+                formulaId = EffectFormulaIds.Constant;
+            else
+                return fallbackValue;
+        }
+
+        if (!TryResolve(formulaId, out var formula))
+            throw new InvalidOperationException($"Unknown effect formula id '{formulaId}'.");
+
+        var effectContext = effectEntity.TryGetComponent<AbilityEffectContext>(out var context)
+            ? context
+            : default;
+        var result = formula(new EffectFormulaContext
+        {
+            caster = caster,
+            ability = ability,
+            target = target,
+            effectEntity = effectEntity,
+            effectContext = effectContext,
+            value = value
+        });
+        if (float.IsFinite(result))
+            return result;
+        nonFinite = true;
+        return fallbackValue;
     }
 
     public static float Resolve(Entity caster, Entity ability, Entity target, Entity effectEntity,
@@ -168,6 +217,27 @@ public static class EffectFormulaRegistry
     private static float ResolveTargetAttrFinal(EffectFormulaContext context)
     {
         return ResolveUnitAttr(context, context.target);
+    }
+
+    /// <summary>按技能最终施法射程与弹速计算弹道飞行时限，保证射程/弹速成长后合法目标仍能到达。</summary>
+    private static float ResolveAbilityProjectileLifetime(EffectFormulaContext context)
+    {
+        var min = context.GetParameter("min", 1f);
+        if (!float.IsFinite(min) || min < 1f)
+            min = 1f;
+        var max = context.GetParameter("max", 600f);
+        if (!float.IsFinite(max) || max < min)
+            max = MathF.Max(600f, min);
+        var range = AbilityHelper.GetFinalValue(context.ability, AbilityHelper.Range);
+        var speed = AbilityHelper.GetFinalValue(context.ability, AbilityHelper.ProjectileSpeed);
+        // 最终射程/弹速无效（如被等级或修改器压到 0）时仍给出有限兜底时限，避免弹道永久留在飞行查询。
+        if (!float.IsFinite(range) || range <= 0f || !float.IsFinite(speed) || speed <= 0f)
+            return min;
+        var factor = context.GetParameter("factor", 4f);
+        if (!float.IsFinite(factor) || factor <= 0f)
+            factor = 4f;
+        var lifetime = range / speed * factor;
+        return float.IsFinite(lifetime) ? Math.Clamp(lifetime, min, max) : max;
     }
 
     private static float ResolveUnitAttr(EffectFormulaContext context, Entity unit)

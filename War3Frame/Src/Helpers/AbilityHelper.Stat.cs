@@ -45,6 +45,8 @@ public static partial class AbilityHelper
     public static readonly int DamageAmount = Register("DamageAmount");
     /// <summary>技能治疗数值</summary>
     public static readonly int HealAmount = Register("HealAmount");
+    /// <summary>技能效果持续时间（控制/变形等 Buff 时长，可随等级成长）</summary>
+    public static readonly int Duration = Register("Duration");
     /// <summary>弹道速度</summary>
     public static readonly int ProjectileSpeed = Register("ProjectileSpeed");
     /// <summary>弹道距离</summary>

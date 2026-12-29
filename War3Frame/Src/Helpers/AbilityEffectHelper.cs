@@ -162,6 +162,9 @@ public static class AbilityEffectHelper
         if (parentEffect.TryGetComponent<GroundAreaCreateData>(out var groundAreaCreate))
             childEntity.AddComponent(groundAreaCreate);
 
+        if (parentEffect.TryGetComponent<UnitFormEffectData>(out var unitForm))
+            childEntity.AddComponent(unitForm);
+
         return childEntity;
     }
 
@@ -231,6 +234,8 @@ public static class AbilityEffectHelper
     /// </summary>
     private static void ApplyEffectSpec(Entity effectEntity, EffectSpec spec)
     {
+        // 同一效果内的多个 Buff 步骤收拢进一个 ApplyBuffData 列表，避免单组件覆盖只保留最后一条。
+        List<BuffEffectStepSpec>? buffSteps = null;
         foreach (var step in spec.steps)
         {
             switch (step.kind)
@@ -252,21 +257,8 @@ public static class AbilityEffectHelper
                     });
                     break;
                 case EffectStepKind.Buff:
-                    effectEntity.AddComponent(new ApplyBuffData
-                    {
-                        buffId = step.buff.buffId,
-                        durationValue = step.buff.duration,
-                        attrTypeId = step.buff.attrTypeId,
-                        modifyType = step.buff.modifyType,
-                        modifyValue = step.buff.value,
-                        refreshBehavior = step.buff.refreshBehavior,
-                        icon = step.buff.icon,
-                        tickInterval = step.buff.tickInterval,
-                        tickActionId = step.buff.tickActionId,
-                        tickValue = step.buff.tickValue,
-                        tags = step.buff.tags,
-                        kind = step.buff.kind
-                    });
+                    buffSteps ??= new List<BuffEffectStepSpec>();
+                    buffSteps.Add(step.buff);
                     break;
                 case EffectStepKind.AreaSearch:
                     effectEntity.AddComponent(new AreaSearchData
@@ -317,11 +309,25 @@ public static class AbilityEffectHelper
                         radiusValue = step.chainLightning.radius,
                         fallbackRadius = step.chainLightning.fallbackRadius,
                         lightningCode = step.chainLightning.lightningCode,
-                        lightningDuration = step.chainLightning.lightningDuration
+                        lightningDuration = step.chainLightning.lightningDuration,
+                        red = step.chainLightning.lightningRed,
+                        green = step.chainLightning.lightningGreen,
+                        blue = step.chainLightning.lightningBlue,
+                        alpha = step.chainLightning.lightningAlpha,
+                        hasColor = step.chainLightning.hasColor
                     });
                     break;
                 case EffectStepKind.EffectVisual:
                     AddEffectVisual(effectEntity, step.effectVisual);
+                    break;
+                case EffectStepKind.UnitForm:
+                    effectEntity.AddComponent(new UnitFormEffectData
+                    {
+                        buffId = step.unitForm.buffId,
+                        attrTypeId = step.unitForm.attrTypeId,
+                        model = step.unitForm.model,
+                        restoreModel = step.unitForm.restoreModel
+                    });
                     break;
                 case EffectStepKind.Projectile:
                     var projectile = new ProjectileData
@@ -345,6 +351,9 @@ public static class AbilityEffectHelper
                     break;
             }
         }
+
+        if (buffSteps != null)
+            effectEntity.AddComponent(new ApplyBuffData { buffSteps = buffSteps });
     }
 
     /// <summary>

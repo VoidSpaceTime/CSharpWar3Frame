@@ -20,7 +20,8 @@ public enum AbilityTargetType
     None, // 无目标
     Unit, // 单位
     Point, // 点
-    Area // 区域
+    Area, // 区域
+    Self // 自身：施法时以施法者为目标单位
 }
 
 /// <summary>

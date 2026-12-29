@@ -48,6 +48,13 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
             if (!source.ability.IsNull)
                 NormalizeProjectileDefaults(ref projectile, ref source, ref target, effectEntity);
 
+            // 非有限 maxDistance 视为无效配置，优先进入过期回收（不推进轨迹，也不触发同帧到达）。
+            if (projectile.maxDistanceInvalid)
+            {
+                _expireRequests.Add(effectEntity);
+                return;
+            }
+
             var startedThisFrame = false;
             if (runtimeState.phase == ProjectileLifecyclePhase.PendingStart)
             {
@@ -158,43 +165,40 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
         ref EffectTargetInfo target, Entity effectEntity)
     {
         // speedValue 未配置时回退到 ProjectileSpeed stat；不再读运行时 speed 字段作为 legacy 初值。
-        projectile.speed = EffectFormulaRegistry.Resolve(
-            source.caster,
-            source.ability,
-            target.targetUnit,
-            effectEntity,
-            projectile.speedValue,
-            AbilityHelper.GetFinalValue(source.ability, AbilityHelper.ProjectileSpeed));
-
-        projectile.arrivalThreshold = EffectFormulaRegistry.Resolve(
-            source.caster,
-            source.ability,
-            target.targetUnit,
-            effectEntity,
-            projectile.arrivalThresholdValue,
-            0f);
-
-        projectile.maxDistance = EffectFormulaRegistry.Resolve(
-            source.caster,
-            source.ability,
-            target.targetUnit,
-            effectEntity,
-            projectile.maxDistanceValue,
-            0f);
-
-        projectile.hitRadius = EffectFormulaRegistry.Resolve(
-            source.caster,
-            source.ability,
-            target.targetUnit,
-            effectEntity,
-            projectile.hitRadiusValue,
-            0f);
+        var speedFallback = AbilityHelper.GetFinalValue(source.ability, AbilityHelper.ProjectileSpeed);
+        if (!float.IsFinite(speedFallback))
+            speedFallback = 0f;
+        projectile.speed = ResolveProjectileValue(source, target, effectEntity, projectile.speedValue, speedFallback);
+        projectile.arrivalThreshold = ResolveProjectileValue(source, target, effectEntity,
+            projectile.arrivalThresholdValue, 0f);
+        projectile.maxDistance = ResolveProjectileValue(source, target, effectEntity,
+            projectile.maxDistanceValue, 0f, out var maxDistanceNonFinite);
+        projectile.maxDistanceInvalid = projectile.maxDistanceValue.hasValue && maxDistanceNonFinite;
+        projectile.hitRadius = ResolveProjectileValue(source, target, effectEntity,
+            projectile.hitRadiusValue, 0f);
 
         if (projectile.arrivalThreshold <= 0f)
             projectile.arrivalThreshold = 30f;
 
         if (projectile.trajectoryType == default)
             projectile.trajectoryType = ProjectileTrajectoryType.Tracking;
+    }
+
+    /// <summary>
+    /// 解析弹道数值：仅非有限结果回退安全值，未知公式等配置错误继续抛出（不静默撤掉 maxDistance 等回收条件）。
+    /// </summary>
+    private static float ResolveProjectileValue(EffectSource source, EffectTargetInfo target, Entity effectEntity,
+        EffectValueSpec value, float fallback)
+    {
+        return EffectFormulaRegistry.ResolveFiniteFallback(
+            source.caster, source.ability, target.targetUnit, effectEntity, value, fallback);
+    }
+
+    private static float ResolveProjectileValue(EffectSource source, EffectTargetInfo target, Entity effectEntity,
+        EffectValueSpec value, float fallback, out bool nonFinite)
+    {
+        return EffectFormulaRegistry.ResolveFiniteFallback(
+            source.caster, source.ability, target.targetUnit, effectEntity, value, fallback, out nonFinite);
     }
 
     private static void InitializeProjectileRuntime(ref ProjectileData projectile, ref EffectTargetInfo target,
@@ -224,11 +228,12 @@ public class ProjectileSystem : QuerySystem<ProjectileData, EffectSource, Effect
             || effectEntity.Tags.Has<EffectExpired>())
             return false;
 
+        var invalidDistance = projectile.maxDistanceInvalid;
         var outOfRange = projectile.maxDistance > 0f && runtimeState.traveled >= projectile.maxDistance;
         var timedOut = effectEntity.TryGetComponent<ProjectileLifetime>(out var lifetime)
             && lifetime.maxLifetime > 0f
             && runtimeState.elapsedTime >= lifetime.maxLifetime;
-        return outOfRange || timedOut;
+        return invalidDistance || outOfRange || timedOut;
     }
 
     private static float HorizontalDistance(float fromX, float fromY, float toX, float toY)
@@ -1112,43 +1117,71 @@ public class BuffEffectSystem : QuerySystem<ApplyBuffData, EffectSource, EffectT
             return;
         }
 
-        var fallbackDuration = buffData.duration;
+        if (buffData.buffSteps is { Count: > 0 })
+        {
+            foreach (var step in buffData.buffSteps)
+                CreateBuffRequest(effectEntity, source, target, step, 0f, 0f);
+        }
+        else
+        {
+            CreateBuffRequest(effectEntity, source, target, new BuffEffectStepSpec
+            {
+                buffId = buffData.buffId,
+                duration = buffData.durationValue,
+                attrTypeId = buffData.attrTypeId,
+                modifyType = buffData.modifyType,
+                value = buffData.modifyValue,
+                refreshBehavior = buffData.refreshBehavior,
+                icon = buffData.icon,
+                tickInterval = buffData.tickInterval,
+                tickActionId = buffData.tickActionId,
+                tickValue = buffData.tickValue,
+                tags = buffData.tags,
+                kind = buffData.kind
+            }, buffData.duration, buffData.value);
+        }
+
+        EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(ApplyBuffData));
+    }
+
+    /// <summary>按单个 Buff 步骤解析时长/数值并生成 BuffApplyRequest；fallback 保留直接挂 ApplyBuffData 时的旧兜底语义。</summary>
+    private static void CreateBuffRequest(Entity effectEntity, EffectSource source, EffectTargetInfo target,
+        BuffEffectStepSpec step, float fallbackDuration, float fallbackValue)
+    {
         var duration = EffectFormulaRegistry.Resolve(
             source.caster,
             source.ability,
             target.targetUnit,
             effectEntity,
-            buffData.durationValue,
+            step.duration,
             fallbackDuration);
 
-        var fallbackValue = buffData.value;
         var value = EffectFormulaRegistry.Resolve(
             source.caster,
             source.ability,
             target.targetUnit,
             effectEntity,
-            buffData.modifyValue,
+            step.value,
             fallbackValue);
 
         effectEntity.Store.CreateEntity(new BuffApplyRequest
         {
             source = source.caster,
             target = target.targetUnit,
-            buffId = buffData.buffId,
-            attrTypeId = buffData.attrTypeId,
-            modifyType = buffData.modifyType,
+            effectEntity = effectEntity,
+            buffId = step.buffId,
+            attrTypeId = step.attrTypeId,
+            modifyType = step.modifyType,
             value = value,
             duration = duration,
-            refreshBehavior = buffData.refreshBehavior,
-            icon = buffData.icon,
-            tickInterval = buffData.tickInterval,
-            tickActionId = buffData.tickActionId,
-            tickValue = buffData.tickValue,
-            tags = buffData.tags,
-            kind = buffData.kind
+            refreshBehavior = step.refreshBehavior,
+            icon = step.icon,
+            tickInterval = step.tickInterval,
+            tickActionId = step.tickActionId,
+            tickValue = step.tickValue,
+            tags = step.tags,
+            kind = step.kind
         }, new TriggerChain { depth = TriggerChainRules.DepthOf(effectEntity) });
-
-        EffectSettlementHelper.MarkSettlementDone(effectEntity, typeof(ApplyBuffData));
     }
 }
 
@@ -1368,6 +1401,9 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
             tickValue: isDot ? request.tickValue : 0f,
             kind: effectiveKind);
 
+        // 记录请求前同身份 Buff 实体，用于判断本次请求是否新建/替换了 Buff（ReplaceIfLonger 拒绝返回旧实例）。
+        var previousBuff = BuffHelper.FindBuffOnAttr(request.target, request.buffId, request.attrTypeId);
+
         // Buff 与事件属于目标所在 Store（多 Store/独立测试下不写到全局 Store）。
         var store = request.target.Store;
         var buff = BuffHelper.ApplyBuff(
@@ -1376,6 +1412,10 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
             request.source,
             spec,
             chainDepth);
+
+        // 只有本次请求实际新建/替换的 Buff 才写归属标记，供 UnitForm 等效果步骤判断是否被接受。
+        if (!buff.IsNull && !request.effectEntity.IsNull && (previousBuff.IsNull || buff != previousBuff))
+            buff.AddComponent(new BuffEffectOrigin { effect = request.effectEntity });
 
         var buffAppliedEvent = store.CreateEntity(new BuffAppliedEvent
         {
@@ -1661,6 +1701,8 @@ internal static class EffectSettlementHelper
             effectEntity.RemoveComponent<GroundAreaCreateData>();
         else if (settlementType == typeof(EffectVisualData))
             effectEntity.RemoveComponent<EffectVisualData>();
+        else if (settlementType == typeof(UnitFormEffectData))
+            effectEntity.RemoveComponent<UnitFormEffectData>();
 
         if (!HasSettlementPayload(effectEntity))
         {
@@ -1676,6 +1718,7 @@ internal static class EffectSettlementHelper
                effectEntity.HasComponent<ChainLightningEffectData>() ||
                effectEntity.HasComponent<GroundAreaCreateData>() ||
                effectEntity.HasComponent<EffectVisualData>() ||
+               effectEntity.HasComponent<UnitFormEffectData>() ||
                effectEntity.HasComponent<AreaSearchData>() ||
                effectEntity.HasComponent<LineSearchData>();
     }
@@ -1759,11 +1802,18 @@ internal static class ProjectileFlowHelper
     }
 
     /// <summary>
-    /// 销毁弹道视觉实体；视觉效果仍走 EffectHelper / Native 系统分层。
+    /// 销毁弹道视觉实体；只销毁 ProjectileVisualOwner 指向当前弹道的克隆视觉，不误删共享模板。
     /// </summary>
     public static void DestroyProjectileVisual(Entity effectEntity)
     {
-        if (effectEntity.TryGetComponent<ProjectileData>(out var projectile) && !projectile.effectEntity.IsNull)
+        if (!effectEntity.TryGetComponent<ProjectileData>(out var projectile)
+            || projectile.effectEntity.IsNull)
+            return;
+
+        if (projectile.effectEntity.TryGetComponent<ProjectileVisualOwner>(out var owner)
+            && owner.projectile == effectEntity)
+        {
             EffectHelper.Destroy(projectile.effectEntity, hideFirst: true);
+        }
     }
 }

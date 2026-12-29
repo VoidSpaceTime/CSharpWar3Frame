@@ -32,44 +32,14 @@ public class AttrCalculationSystem : QuerySystem<AttrValue>
 
         Query.ForEachEntity((ref AttrValue attr, Entity attrEntity) =>
         {
-            // 1. 收集所有指向此属性的修改器
-            var modifiers = attrEntity.GetIncomingLinks<ModifyTarget>();
+            // 1. 按共享公式收集并汇总修改器（与 AttackPreset 等写入方同一实现）。
+            var computed = AttributeHelper.ComputeAttrValue(attrEntity, attr.baseValue);
+            var hasIncoming = computed.HasIncoming;
 
-            float flatSum = 0;
-            float percentAddSum = 0;
-            float percentMulProduct = 1f;
-            var hasIncoming = false;
-
-            // 2. 累加修改器
-            foreach (var link in modifiers)
-            {
-                // 任何入边（含无 ModifyValue 的 DoT 载体）都视为"有贡献者"，阻止回收。
-                hasIncoming = true;
-                var modEntity = link.Entity;
-                if (!modEntity.TryGetComponent<ModifyValue>(out var mod))
-                    continue;
-
-                switch (mod.modifyType)
-                {
-                    case ModifyType.Flat:
-                        flatSum += mod.value;
-                        break;
-                    case ModifyType.PercentAdd:
-                        percentAddSum += mod.value;
-                        break;
-                    case ModifyType.PercentMul:
-                        percentMulProduct *= (1 + mod.value);
-                        break;
-                }
-            }
-
-            // 3. 计算最终值
-            // 公式: (base + flat) × (1 + percentAdd) × percentMul
-            attr.flatBonus = flatSum;
-            attr.percentBonus = percentAddSum;
-            attr.finalValue = (attr.baseValue + flatSum)
-                              * (1 + percentAddSum)
-                              * percentMulProduct;
+            // 2. 写回最终值
+            attr.flatBonus = computed.FlatBonus;
+            attr.percentBonus = computed.PercentBonus;
+            attr.finalValue = computed.FinalValue;
 
             // 资源池当前值不超过新的最终值（如护盾上限被移除）；只向下夹紧，不因重算提高当前值。
             // 回收判据使用夹紧前的现值：夹紧本身不让属性在同一轮变成可回收（现值非 0 时保守保留）。
