@@ -54,6 +54,18 @@ public sealed class CostConditionEntry
 public static class CostConditionRegistry
 {
     private static readonly List<CostConditionEntry> _entries = new();
+    private static int _currentChainDepth;
+
+    /// <summary>当前 ApplyCost 上下文的触发链深；自定义消耗扣除需要派生事件时读取。</summary>
+    public static int CurrentChainDepth => _currentChainDepth;
+
+    /// <summary>设置当前消耗扣除链深并返回旧值，供 ApplyCost 保存/恢复。</summary>
+    internal static int SetCurrentChainDepth(int chainDepth)
+    {
+        var previous = _currentChainDepth;
+        _currentChainDepth = chainDepth;
+        return previous;
+    }
 
     static CostConditionRegistry()
     {
@@ -131,7 +143,8 @@ public static class CostConditionRegistry
     /// <summary>生命被消耗到 0 时进入死亡流程；已有生命周期守卫，重复调用安全。</summary>
     private static void KillIfHealthDepleted(Entity unit)
     {
-        if (AttributeHelper.GetCurrent(unit, AttributeHelper.Health) <= 0f) UnitHelper.KillUnit(unit);
+        if (AttributeHelper.GetCurrent(unit, AttributeHelper.Health) <= 0f)
+            UnitHelper.KillUnit(unit, default, CurrentChainDepth);
     }
 
     // ---- Attribute（AttributeCost 组件，任意属性）----
@@ -223,7 +236,7 @@ public static class CostConditionRegistry
             if (!item.TryGetComponent<ItemBase>(out var itemBase) || itemBase.templateName != templateName)
                 continue;
 
-            ItemHelper.RequestDestroy(item);
+            ItemHelper.RequestDestroy(item, CurrentChainDepth);
             requested++;
         }
 

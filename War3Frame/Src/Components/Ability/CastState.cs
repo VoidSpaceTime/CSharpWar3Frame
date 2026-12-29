@@ -47,6 +47,9 @@ public struct CastRequest : IComponent
 
     /// <summary>物品施法来源，供提交效果时固化 ItemEffectOrigin。</summary>
     public ItemCastOrigin itemOrigin;
+
+    /// <summary>触发链深度；由触发动作创建请求时写入，用于驱动事件链深上限。</summary>
+    public int chainDepth;
 }
 
 /// <summary>
@@ -83,6 +86,12 @@ public struct CastState : IComponent
     /// 需要这份快照才能区分“本来就是点/无目标”和“目标已丢失”。
     /// </summary>
     public bool hasUnitTarget;
+
+    /// <summary>本次施法继承的触发链深度。</summary>
+    public int chainDepth;
+
+    /// <summary>当前目标最近一次死亡的链深；仅目标丢失打断时合并，复活或再次死亡会覆盖。</summary>
+    public int targetDeathDepth;
 }
 
 /// <summary>
@@ -112,3 +121,26 @@ public struct ChannelState : IComponent
 /// 添加方：外部显式打断请求（如剧情/主动取消，由调用方 AddTag）；受控打断（眩晕/沉默/击飞）由施法/引导系统 tick 轮询 ControlHelper 直接调用打断，不依赖本 Tag。
 /// </summary>
 public struct CastInterruptedTag : ITag { }
+
+/// <summary>触发动作打断施法时携带的链深；由施法系统消费并继承到打断事件与 OnInterrupted 效果。</summary>
+public struct CastInterruptDepth : IComponent
+{
+    /// <summary>触发打断链路的下一跳链深。</summary>
+    public int chainDepth;
+}
+
+/// <summary>挂起的施法打断请求深度（例如死亡导致），由施法系统消费；与 CastInterruptDepth 合并取最大值。</summary>
+public struct PendingCastInterrupt : IComponent
+{
+    /// <summary>触发打断链路的下一跳链深。</summary>
+    public int chainDepth;
+}
+
+/// <summary>移动命令携带的触发链深，用于 Move 动作替换走位施法时继承打断链深。</summary>
+public struct MoveChainDepth : IComponent
+{
+    /// <summary>产生该移动命令的触发链深。</summary>
+    public int chainDepth;
+}
+
+

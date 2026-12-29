@@ -2,6 +2,7 @@ using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Components;
 using War3Frame.Helpers;
+using War3Frame.Src.Components;
 using War3Frame.Systems;
 
 namespace War3Frame.Src.Systems;
@@ -48,11 +49,21 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>
         // 新的有效请求打断当前施法（War3 新命令语义），避免旧技能卡在非 Ready 状态。
         // 先清除空闲期残留的打断意图，避免旧标签立即打断本次新施法。
         unit.RemoveTag<CastInterruptedTag>();
+        // 无施法时残留的移动链深不属于本次施法，避免污染后续走位取消事件。
+        if (!unit.HasComponent<CastState>())
+            unit.RemoveComponent<MoveChainDepth>();
 
         if (unit.TryGetComponent<CastState>(out var current))
         {
-            CastInterruption.End(unit, current);
+            // 替换打断继承新请求链深，同时消费同帧挂起的触发打断链深。
+            CastInterruption.End(unit, current, CastingSystem.ConsumeInterruptDepth(unit, request.chainDepth));
             abilityBase = ability.GetComponent<AbilityBase>();
+        }
+        else
+        {
+            unit.RemoveComponent<CastInterruptDepth>();
+            unit.RemoveComponent<PendingCastInterrupt>();
+            unit.RemoveComponent<MoveChainDepth>();
         }
 
         var targetX = request.targetX;
@@ -83,7 +94,8 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>
                 timer = 0f,
                 effectCommitted = false,
                 itemOrigin = request.itemOrigin,
-                hasUnitTarget = !request.targetUnit.IsNull
+                hasUnitTarget = !request.targetUnit.IsNull,
+                chainDepth = request.chainDepth
             });
             unit.AddComponent(new MoveCommand
             {
@@ -106,6 +118,14 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>
             });
         }
 
+        GameplayEvents.Emit(unit.Store, new CastStartedEvent
+        {
+            caster = unit,
+            ability = request.ability,
+            targetUnit = request.targetUnit,
+            targetX = targetX,
+            targetY = targetY
+        }, unit, request.targetUnit.IsNull ? unit : request.targetUnit, request.chainDepth);
         unit.RemoveComponent<CastRequest>();
     }
 
@@ -126,7 +146,8 @@ public class CastRequestSystem : QuerySystem<CastRequest, Position>
             timer = castTime,
             effectCommitted = false,
             itemOrigin = request.itemOrigin,
-            hasUnitTarget = !request.targetUnit.IsNull
+            hasUnitTarget = !request.targetUnit.IsNull,
+            chainDepth = request.chainDepth
         });
 
         request.ability.AddComponent(new AbilityFlowNodeInfo
@@ -240,6 +261,9 @@ public class MoveToCastSystem : QuerySystem<CastState>
         if (ability.IsNull || !ability.TryGetComponent<AbilityBase>(out var abilityBase)
             || UnitHelper.IsDead(unit) || IsControlled(unit))
         {
+            // 走位阶段被眩晕/击飞打断时同样继承控制 Buff 链深。
+            if (IsControlled(unit))
+                cast.chainDepth = Math.Max(cast.chainDepth, ControlHelper.GetCastInterruptChainDepth(unit));
             CancelCastMovement(unit, cast);
             return;
         }
@@ -267,6 +291,8 @@ public class MoveToCastSystem : QuerySystem<CastState>
                 abilityBase.state = AbilityState.Casting;
                 ability.AddComponent(abilityBase);
 
+                // 走位完成即消费移动链深，避免后续施法误继承。
+                unit.RemoveComponent<MoveChainDepth>();
                 CastMovement.Clear(unit, ability);
                 return;
             }
@@ -330,6 +356,9 @@ public class MoveToCastSystem : QuerySystem<CastState>
     /// </summary>
     internal static void CancelCastMovement(Entity unit, CastState cast)
     {
+        // Move 动作替换走位施法：ConsumeInterruptDepth 同时合并移动命令携带的链深并清理。
+        cast.chainDepth = CastingSystem.ConsumeInterruptDepth(unit, cast.chainDepth);
+        CastingSystem.EmitCastInterrupted(unit, cast);
         unit.RemoveComponent<CastState>();
         unit.RemoveTag<CastInterruptedTag>();
         CastMovement.Clear(unit, cast.ability);
@@ -376,8 +405,11 @@ internal static class CastMovement
 /// </summary>
 internal static class CastInterruption
 {
-    internal static void End(Entity unit, CastState cast)
+    internal static void End(Entity unit, CastState cast, int chainDepth = -1)
     {
+        if (chainDepth >= 0)
+            cast.chainDepth = Math.Max(cast.chainDepth, chainDepth);
+
         switch (cast.phase)
         {
             case CastPhase.MovingToCast:
@@ -419,10 +451,13 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
             var unit = pending.unit;
             var cast = pending.cast;
             if (cast.phase is not (CastPhase.Casting or CastPhase.Backswing)) continue;
+            RefreshCastSnapshot(unit, ref cast);
 
             // 技能实体已被删除：只移除施法状态，不再读取技能组件或触发行为效果。
             if (cast.ability.IsNull)
             {
+                cast.chainDepth = ConsumeInterruptDepth(unit, cast.chainDepth);
+                EmitCastInterrupted(unit, cast);
                 unit.RemoveComponent<CastState>();
                 unit.RemoveTag<CastInterruptedTag>();
                 continue;
@@ -438,6 +473,7 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
             // 仅在 Casting 阶段打断；Backswing（后摇，效果已提交）保持现状推进完成。
             if (cast.phase == CastPhase.Casting && ControlHelper.IsIncapacitated(unit))
             {
+                cast.chainDepth = Math.Max(cast.chainDepth, ControlHelper.GetCastInterruptChainDepth(unit));
                 InterruptCast(unit, cast);
                 continue;
             }
@@ -471,15 +507,26 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
         // 点目标/无目标技能（施法开始时就没有单位目标）不受影响。
         if (IsUnitTargetLost(cast))
         {
+            cast.chainDepth = Math.Max(cast.chainDepth, cast.targetDeathDepth);
             InterruptCast(unit, cast);
             return;
         }
 
         if (!TryCommitEffect(unit, cast))
         {
+            EmitCastInterrupted(unit, cast);
             ResetAbility(unit, cast);
             return;
         }
+
+        GameplayEvents.Emit(unit.Store, new CastCommittedEvent
+        {
+            caster = unit,
+            ability = cast.ability,
+            targetUnit = cast.targetUnit,
+            targetX = cast.targetX,
+            targetY = cast.targetY
+        }, unit, cast.targetUnit.IsNull ? unit : cast.targetUnit, cast.chainDepth);
 
         var channelDuration = AbilityHelper.GetChannelDuration(cast.ability);
         if (channelDuration > 0f)
@@ -511,9 +558,9 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
         if (!AbilityCostHelper.CheckCost(unit, cast.ability))
             return false;
 
-        AbilityCostHelper.ApplyCost(unit, cast.ability);
+        AbilityCostHelper.ApplyCost(unit, cast.ability, cast.chainDepth);
         // 生效点消耗：被前摇打断时不扣物品；已进入销毁流程或非消耗品时跳过。
-        ItemHelper.ConsumeOnCast(cast.itemOrigin.item);
+        ItemHelper.ConsumeOnCast(cast.itemOrigin.item, cast.chainDepth);
         TriggerBehaviorEffect(unit, cast, AbilityBehaviorTrigger.OnEffect);
         return true;
     }
@@ -527,7 +574,8 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
             cast.targetUnit,
             cast.targetX,
             cast.targetY,
-            cast.itemOrigin);
+            cast.itemOrigin,
+            cast.chainDepth);
     }
 
     internal static void StartBackswingOrFinish(Entity unit, CastState cast)
@@ -548,9 +596,70 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
 
     internal static void FinishCast(Entity unit, CastState cast)
     {
+        GameplayEvents.Emit(unit.Store, new CastFinishedEvent
+        {
+            caster = unit,
+            ability = cast.ability,
+            targetUnit = cast.targetUnit,
+            targetX = cast.targetX,
+            targetY = cast.targetY
+        }, unit, cast.targetUnit.IsNull ? unit : cast.targetUnit, cast.chainDepth);
         TriggerBehaviorEffect(unit, cast, AbilityBehaviorTrigger.OnFinished);
         AbilityHelper.EnterCooldownOrReady(cast.ability);
         unit.RemoveComponent<CastState>();
+        // 正常结束的施法不再消费挂起打断；清掉致死消耗或未到达移动等路径遗留的深度组件。
+        unit.RemoveComponent<PendingCastInterrupt>();
+        unit.RemoveComponent<MoveChainDepth>();
+    }
+
+    /// <summary>广播施法打断/取消事实；施法退出路径统一从这里发出，避免重复或漏发。</summary>
+    internal static void EmitCastInterrupted(Entity unit, CastState cast)
+    {
+        var store = unit.Store;
+        if (store == null)
+            return;
+        GameplayEvents.Emit(store, new CastInterruptedEvent
+        {
+            caster = unit,
+            ability = cast.ability.IsNull ? default : cast.ability,
+            targetUnit = cast.targetUnit.IsNull ? default : cast.targetUnit,
+            targetX = cast.targetX,
+            targetY = cast.targetY
+        }, unit, cast.targetUnit.IsNull ? unit : cast.targetUnit, cast.chainDepth);
+    }
+
+    /// <summary>同帧其他系统可能写入目标死亡链深；处理前用实体最新 CastState 同步快照，避免旧值覆盖。</summary>
+    internal static void RefreshCastSnapshot(Entity unit, ref CastState cast)
+    {
+        if (!unit.TryGetComponent<CastState>(out var latest)
+            || latest.ability != cast.ability
+            || latest.targetUnit != cast.targetUnit)
+            return;
+
+        cast.chainDepth = Math.Max(cast.chainDepth, latest.chainDepth);
+        cast.targetDeathDepth = latest.targetDeathDepth;
+    }
+
+    /// <summary>消费挂起的触发打断链深（显式打断、死亡与移动替换等来源）并与施法自身链深取较大值；无挂起时保持原值。</summary>
+    internal static int ConsumeInterruptDepth(Entity unit, int baseDepth)
+    {
+        var depth = baseDepth;
+        if (unit.TryGetComponent<CastInterruptDepth>(out var request))
+        {
+            depth = Math.Max(depth, request.chainDepth);
+            unit.RemoveComponent<CastInterruptDepth>();
+        }
+        if (unit.TryGetComponent<PendingCastInterrupt>(out var pending))
+        {
+            depth = Math.Max(depth, pending.chainDepth);
+            unit.RemoveComponent<PendingCastInterrupt>();
+        }
+        if (unit.TryGetComponent<MoveChainDepth>(out var move))
+        {
+            depth = Math.Max(depth, move.chainDepth);
+            unit.RemoveComponent<MoveChainDepth>();
+        }
+        return depth;
     }
 
     /// <summary>
@@ -558,6 +667,8 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
     /// </summary>
     internal static void InterruptCast(Entity unit, CastState cast)
     {
+        cast.chainDepth = ConsumeInterruptDepth(unit, cast.chainDepth);
+        EmitCastInterrupted(unit, cast);
         if (!cast.ability.IsNull)
             TriggerBehaviorEffect(unit, cast, AbilityBehaviorTrigger.OnInterrupted);
 
@@ -578,6 +689,9 @@ public class CastingSystem : QuerySystem<CastState>, ITimedSystem
     {
         SetAbilityState(cast.ability, AbilityState.Ready);
         unit.RemoveComponent<CastState>();
+        // 施法取消/费用复查失败等退出路径不留挂起深度组件。
+        unit.RemoveComponent<PendingCastInterrupt>();
+        unit.RemoveComponent<MoveChainDepth>();
     }
 
     private static void SetAbilityState(Entity ability, AbilityState state)
@@ -617,10 +731,13 @@ public class ChannelingSystem : QuerySystem<ChannelState, CastState>, ITimedSyst
             var channel = pending.channel;
             var cast = pending.cast;
             if (cast.phase != CastPhase.Channeling) continue;
+            CastingSystem.RefreshCastSnapshot(unit, ref cast);
 
             // 技能实体已被删除：只移除施法与引导状态。
             if (cast.ability.IsNull)
             {
+                cast.chainDepth = CastingSystem.ConsumeInterruptDepth(unit, cast.chainDepth);
+                CastingSystem.EmitCastInterrupted(unit, cast);
                 unit.RemoveComponent<ChannelState>();
                 unit.RemoveComponent<CastState>();
                 unit.RemoveTag<CastInterruptedTag>();
@@ -636,6 +753,7 @@ public class ChannelingSystem : QuerySystem<ChannelState, CastState>, ITimedSyst
             // 目标死亡或被删除：与施法点复查同语义，引导不得继续。
             if (CastingSystem.IsUnitTargetLost(cast))
             {
+                cast.chainDepth = Math.Max(cast.chainDepth, cast.targetDeathDepth);
                 InterruptChannel(unit, cast);
                 continue;
             }
@@ -643,6 +761,7 @@ public class ChannelingSystem : QuerySystem<ChannelState, CastState>, ITimedSyst
             // 受控打断引导：眩晕/沉默/击飞期间持续引导应被打断（沉默可打断引导，语义区别于前摇吟唱）。
             if (!ControlHelper.CanCast(unit))
             {
+                cast.chainDepth = Math.Max(cast.chainDepth, ControlHelper.GetCastInterruptChainDepth(unit, includeSilence: true));
                 InterruptChannel(unit, cast);
                 continue;
             }
@@ -697,6 +816,8 @@ public class ChannelingSystem : QuerySystem<ChannelState, CastState>, ITimedSyst
     /// </summary>
     internal static void InterruptChannel(Entity unit, CastState cast)
     {
+        cast.chainDepth = CastingSystem.ConsumeInterruptDepth(unit, cast.chainDepth);
+        CastingSystem.EmitCastInterrupted(unit, cast);
         if (!cast.ability.IsNull)
         {
             CastingSystem.TriggerBehaviorEffect(unit, cast, AbilityBehaviorTrigger.OnInterrupted);

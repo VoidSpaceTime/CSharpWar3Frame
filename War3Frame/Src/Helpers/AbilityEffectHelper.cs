@@ -137,6 +137,9 @@ public static class AbilityEffectHelper
             });
         childEntity.AddTag<EffectPendingTag>();
 
+        if (parentEffect.TryGetComponent<Src.Components.TriggerChain>(out var parentChain))
+            childEntity.AddComponent(parentChain);
+
         if (parentEffect.TryGetComponent<ItemEffectOrigin>(out var itemOrigin))
             childEntity.AddComponent(itemOrigin);
 
@@ -207,6 +210,9 @@ public static class AbilityEffectHelper
             });
         arriveEntity.AddTag<EffectPendingTag>();
         arriveEntity.AddComponent(position);
+
+        if (projectileEffect.TryGetComponent<Src.Components.TriggerChain>(out var projectileChain))
+            arriveEntity.AddComponent(projectileChain);
 
         if (projectileEffect.TryGetComponent<ItemEffectOrigin>(out var itemOrigin))
             arriveEntity.AddComponent(itemOrigin);

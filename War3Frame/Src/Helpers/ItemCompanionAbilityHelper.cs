@@ -1,6 +1,7 @@
 using Friflo.Engine.ECS;
 using War3Frame.Components;
 using War3Frame.Helpers;
+using War3Frame.Src.Systems;
 using War3Frame.TemplateInit;
 
 namespace War3Frame;
@@ -73,14 +74,14 @@ public static class ItemCompanionAbilityHelper
     /// <summary>
     /// 在 owner 变化前按 companion identity 清理旧施法，再解除 AbilityOwner。
     /// </summary>
-    public static void UnbindOwner(Entity item)
+    public static void UnbindOwner(Entity item, int chainDepth = 0)
     {
         if (!item.TryGetComponent<ItemActiveAbility>(out var active)
             || active.ability.IsNull
             || !IsOwnedCompanion(item, active.ability))
             return;
 
-        ItemCompanionCastCleanup.Cleanup(active.ability);
+        ItemCompanionCastCleanup.Cleanup(active.ability, chainDepth);
         active.ability.RemoveComponent<AbilityOwner>();
     }
 
@@ -219,14 +220,14 @@ internal static class ItemCompanionCastCleanup
     /// <summary>
     /// 清理所有引用指定 companion 的请求、移动和施法状态。
     /// </summary>
-    public static void Cleanup(Entity companion)
+    public static void Cleanup(Entity companion, int chainDepth = 0)
     {
         if (companion.IsNull)
             return;
 
         var units = CollectReferencingUnits(companion);
         foreach (var unit in units.Values)
-            CleanupUnit(unit, companion);
+            CleanupUnit(unit, companion, chainDepth);
     }
 
     /// <summary>
@@ -307,13 +308,16 @@ internal static class ItemCompanionCastCleanup
         return units;
     }
 
-    private static void CleanupUnit(Entity unit, Entity companion)
+    private static void CleanupUnit(Entity unit, Entity companion, int chainDepth = 0)
     {
         if (unit.TryGetComponent<CastRequest>(out var request) && request.ability == companion)
             unit.RemoveComponent<CastRequest>();
 
         if (unit.TryGetComponent<CastState>(out var cast) && cast.ability == companion)
         {
+            // 技能删除/物品解除归属导致的打断继承物品销毁链深与挂起触发打断深度。
+            cast.chainDepth = Math.Max(cast.chainDepth, CastingSystem.ConsumeInterruptDepth(unit, chainDepth));
+            CastingSystem.EmitCastInterrupted(unit, cast);
             switch (cast.phase)
             {
                 case CastPhase.MovingToCast:

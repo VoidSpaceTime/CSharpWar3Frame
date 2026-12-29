@@ -83,7 +83,7 @@ public static class DamagePostProcessRegistry
             source = ctx.source,
             target = ctx.source,
             amount = ctx.finalDamage * ratio
-        });
+        }, new TriggerChain { depth = ctx.chainDepth });
     }
 
     /// <summary>反射：按受击者 DamageReflect 最终值（夹紧 0..1）对攻击者发真实伤害请求，并跳过其后续处理。</summary>
@@ -109,6 +109,6 @@ public static class DamagePostProcessRegistry
                 source = ctx.target,
                 target = ctx.source
             }
-        });
+        }, new TriggerChain { depth = ctx.chainDepth });
     }
 }

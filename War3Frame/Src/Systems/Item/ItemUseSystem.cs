@@ -1,6 +1,7 @@
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Components;
+using War3Frame.Src.Components;
 using War3Frame.Systems;
 
 namespace War3Frame.Src.Systems;
@@ -47,8 +48,14 @@ public sealed class ItemUseSystem : QuerySystem<ItemUseRequest>
                 {
                     item = request.item,
                     user = request.user
-                }
+                },
+                chainDepth = TriggerChainRules.DepthOf(requestEntity)
             });
+            GameplayEvents.Emit(request.user.Store, new ItemUsedEvent
+            {
+                unit = request.user,
+                item = request.item
+            }, request.user, request.user, TriggerChainRules.DepthOf(requestEntity));
         }
         finally
         {

@@ -3,6 +3,7 @@ using Friflo.Engine.ECS.Systems;
 using War3Frame.Components;
 using War3Frame.Components.Item;
 using War3Frame.Helpers;
+using War3Frame.Src.Components;
 using War3Frame.Systems;
 
 namespace War3Frame.Src.Systems;
@@ -93,14 +94,14 @@ public class ItemRemoveWorkflowSystem : QuerySystem<ItemRemoveRequest>
 [SystemRegister(SystemKind.Immediate, 1)]
 public sealed class ItemDestroyRequestSystem : QuerySystem<ItemDestroyRequest>
 {
-    private readonly List<(Entity entity, ItemDestroyRequest request)> _pending = new();
+    private readonly List<(Entity entity, ItemDestroyRequest request, int depth)> _pending = new();
 
     protected override void OnUpdate()
     {
         _pending.Clear();
         Query.ForEachEntity((ref ItemDestroyRequest request, Entity requestEntity) =>
         {
-            _pending.Add((requestEntity, request));
+            _pending.Add((requestEntity, request, TriggerChainRules.DepthOf(requestEntity)));
         });
 
         foreach (var pending in _pending)
@@ -109,7 +110,7 @@ public sealed class ItemDestroyRequestSystem : QuerySystem<ItemDestroyRequest>
             {
                 if (!pending.request.item.IsNull
                     && ReferenceEquals(pending.entity.Store, pending.request.item.Store))
-                    BeginDestroy(pending.request.item);
+                    BeginDestroy(pending.request.item, pending.depth);
             }
             finally
             {
@@ -119,7 +120,7 @@ public sealed class ItemDestroyRequestSystem : QuerySystem<ItemDestroyRequest>
         }
     }
 
-    private static void BeginDestroy(Entity item)
+    private static void BeginDestroy(Entity item, int chainDepth)
     {
         if (item.IsNull || !item.TryGetComponent<ItemBase>(out _))
             return;
@@ -128,7 +129,7 @@ public sealed class ItemDestroyRequestSystem : QuerySystem<ItemDestroyRequest>
             ItemHelper.DestroyGroundVisual(item);
 
         item.AddTag<ItemDestroyPendingTag>();
-        ItemLifecycleOperations.Detach(item, false, 0f, 0f, 0f);
+        ItemLifecycleOperations.Detach(item, false, 0f, 0f, 0f, chainDepth);
     }
 }
 
@@ -207,7 +208,8 @@ internal static class ItemLifecycleOperations
         if (occupied.HasValue && occupied.Value != item)
             return false;
 
-        if (item.Tags.Has<ItemGroundTag>())
+        var wasGround = item.Tags.Has<ItemGroundTag>();
+        if (wasGround)
             ItemHelper.DestroyGroundVisual(item);
 
         if (item.TryGetComponent<ItemOwner>(out var currentOwner)
@@ -215,14 +217,25 @@ internal static class ItemLifecycleOperations
         {
             if (currentOwner.unit == owner && currentSlot.index == slotIndex)
             {
+                var equippedNow = false;
                 if (!item.Tags.Has<ItemEquippedTag>())
                 {
                     item.AddTag<ItemEquippedTag>();
                     item.AddTag<ItemInventoryTag>();
                     item.AddComponent(new ItemAttrApplyRequest());
                     item.RemoveComponent<ItemAttrRemoveRequest>();
+                    equippedNow = true;
                 }
                 ItemCompanionAbilityHelper.TryEnsureCompanion(item, out _);
+                if (equippedNow)
+                {
+                    GameplayEvents.Emit(owner.Store, new ItemEquippedEvent
+                    {
+                        unit = owner,
+                        item = item,
+                        slotIndex = slotIndex
+                    }, owner, owner);
+                }
                 return true;
             }
 
@@ -246,6 +259,22 @@ internal static class ItemLifecycleOperations
         owner.AddComponent(container);
         ItemCompanionAbilityHelper.TryEnsureCompanion(item, out _);
 
+        if (wasGround)
+        {
+            GameplayEvents.Emit(owner.Store, new ItemPickedEvent
+            {
+                unit = owner,
+                item = item,
+                slotIndex = slotIndex
+            }, owner, owner);
+        }
+        GameplayEvents.Emit(owner.Store, new ItemEquippedEvent
+        {
+            unit = owner,
+            item = item,
+            slotIndex = slotIndex
+        }, owner, owner);
+
         AbilityPassiveTriggers.Trigger(owner, owner, AbilityBehaviorTrigger.OnEquip);
         return true;
     }
@@ -263,12 +292,13 @@ internal static class ItemLifecycleOperations
     /// <summary>
     /// 解除物品 owner 和槽位；companion 在 owner Link 移除前完成阶段清理。
     /// </summary>
-    public static void Detach(Entity item, bool dropToGround, float x, float y, float z)
+    public static void Detach(Entity item, bool dropToGround, float x, float y, float z, int chainDepth = 0)
     {
         var detachedOwner = item.TryGetComponent<ItemOwner>(out var ownerBefore) ? ownerBefore.unit : default;
+        var detachedSlot = item.TryGetComponent<ItemSlotIndex>(out var slotBefore) ? slotBefore.index : -1;
 
-        ItemCompanionAbilityHelper.UnbindOwner(item);
-        ModifyHelper.RemoveModifiersFromSource(item);
+        ItemCompanionAbilityHelper.UnbindOwner(item, chainDepth);
+        ModifyHelper.RemoveModifiersFromSource(item, chainDepth > 0 ? chainDepth : -1);
 
         if (item.TryGetComponent<ItemOwner>(out var owner)
             && !owner.unit.IsNull
@@ -310,7 +340,18 @@ internal static class ItemLifecycleOperations
         }
 
         if (!detachedOwner.IsNull)
-            AbilityPassiveTriggers.Trigger(detachedOwner, detachedOwner, AbilityBehaviorTrigger.OnUnequip);
+        {
+            GameplayEvents.Emit(item.Store, new ItemUnequippedEvent
+            {
+                unit = detachedOwner,
+                item = item,
+                slotIndex = detachedSlot,
+                dropped = dropToGround
+            }, detachedOwner, detachedOwner, chainDepth);
+            // OnUnequip 继承卸下来源链深；来源链深已超限时不再展开被动。
+            if (chainDepth <= TriggerChainRules.MaxDepth)
+                AbilityPassiveTriggers.Trigger(detachedOwner, detachedOwner, AbilityBehaviorTrigger.OnUnequip, chainDepth);
+        }
     }
 
     /// <summary>按现有 Attach 规则验证调用方指定槽位是否可用。</summary>

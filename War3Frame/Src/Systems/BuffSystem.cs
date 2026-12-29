@@ -67,6 +67,7 @@ public class BuffExpireSystem : QuerySystem<Buff, BuffBehavior, ModifyTarget>
 
         foreach (var entity in toDelete)
         {
+            BuffHelper.EmitRemoved(entity, BuffRemoveReason.Expired);
             entity.DeleteEntity();
         }
 

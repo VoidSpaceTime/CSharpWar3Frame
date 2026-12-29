@@ -71,6 +71,9 @@ public struct DamageContext
 
     /// <summary>是否被免疫拦截（无敌压制，伤害为 0）。</summary>
     public bool isImmune;
+
+    /// <summary>本次伤害请求的触发链深，供吸血/反射派生请求继承。</summary>
+    public int chainDepth;
 }
 
 /// <summary>

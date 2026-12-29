@@ -476,7 +476,8 @@ public class ProjectileLifecycleApplySystem : QuerySystem<ProjectileRuntimeState
         {
             eventTypeId = EventTypeRegistry.Get<ProjectileExpiredEvent>(),
             source = source,
-            target = target
+            target = target,
+            chainDepth = TriggerChainRules.DepthOf(effectEntity)
         });
     }
 }
@@ -900,6 +901,8 @@ new GroundAreaData { tags = create.tags, radius = radius, radiusValue = create.r
 
         if (effectEntity.TryGetComponent<ItemEffectOrigin>(out var itemOrigin))
             area.AddComponent(itemOrigin);
+        if (effectEntity.TryGetComponent<TriggerChain>(out var effectChain))
+            area.AddComponent(effectChain);
         if (!string.IsNullOrEmpty(create.buff.buffId))
         {
             // 发射器：地面区域以自身 Position 为几何中心，同时把施法者作为关系 owner。
@@ -1187,6 +1190,7 @@ public class DamageResolveSystem : QuerySystem<DamageRequest>
                 damageSrc = request.damage.damageSrc,
                 baseDamage = request.damage.damage,
                 preMitigation = request.damage.damage,
+                chainDepth = TriggerChainRules.DepthOf(requestEntity)
             };
 
             // 无敌拦截（Invulnerable 叠加态 >0）：伤害为 0、不扣血、仍发事件，供 UI/触发器感知"免疫"。
@@ -1256,7 +1260,7 @@ public class DamageResolveSystem : QuerySystem<DamageRequest>
             // 仅致死当次（KillUnit 真正发生 Alive→Death）会广播 UnitDiedEvent，由 KillRewardSystem 等消费方处理；
             // 同帧超杀与死后伤害不再触发。死亡分支自身不再内联任何死后业务。
             if (!ctx.isImmune && hasHealth && remaining <= 0f)
-                UnitHelper.KillUnit(request.target, request.source);
+                UnitHelper.KillUnit(request.target, request.source, TriggerChainRules.DepthOf(requestEntity));
 
             requestEntity.DeleteEntity();
         }
@@ -1370,7 +1374,8 @@ public class BuffApplyResolveSystem : QuerySystem<BuffApplyRequest>
             store,
             request.target,
             request.source,
-            spec);
+            spec,
+            chainDepth);
 
         var buffAppliedEvent = store.CreateEntity(new BuffAppliedEvent
         {
@@ -1490,6 +1495,7 @@ public class GroundAreaPeriodicDamageSystem : QuerySystem<GroundAreaData, Ground
                 damage.filter,
                 damage.customFilterId);
 
+            var areaChainDepth = TriggerChainRules.DepthOf(areaEntity);
             foreach (var target in targets)
             {
                 var amount = EffectFormulaRegistry.Resolve(
@@ -1511,7 +1517,7 @@ public class GroundAreaPeriodicDamageSystem : QuerySystem<GroundAreaData, Ground
                         source = source.caster,
                         target = target
                     }
-                });
+                }, new TriggerChain { depth = areaChainDepth });
             }
         });
     }
@@ -1576,9 +1582,10 @@ public class GroundAreaReactionSystem : QuerySystem<GroundAreaReactionRequest>
             reaction.fallbackDuration);
 
         var hasItemOrigin = areaEntity.TryGetComponent<ItemEffectOrigin>(out var itemOrigin);
+        var chainDepth = Math.Max(TriggerChainRules.DepthOf(areaEntity), TriggerChainRules.DepthOf(requestEntity));
         var store = areaEntity.Store;
 
-        AuraBinder.Release(areaEntity);
+        AuraBinder.Release(areaEntity, chainDepth);
         areaEntity.DeleteEntity();
 
         var burning = store.CreateEntity(
@@ -1588,6 +1595,8 @@ public class GroundAreaReactionSystem : QuerySystem<GroundAreaReactionRequest>
             position);
         if (hasItemOrigin)
             burning.AddComponent(itemOrigin);
+        if (chainDepth > 0)
+            burning.AddComponent(new TriggerChain { depth = chainDepth });
         if (reaction.resultPeriodicDamage.enabled)
             burning.AddComponent(reaction.resultPeriodicDamage);
     }
@@ -1687,7 +1696,7 @@ internal static class GroundAreaQueryHelper
                 source = source,
                 groundArea = areaEntity,
                 incomingTag = incomingTag
-            });
+            }, new TriggerChain { depth = TriggerChainRules.DepthOf(effectEntity) });
         });
     }
 

@@ -18,6 +18,7 @@ public class UnitCreateNativeSystem : QuerySystem<UnitCreateNativeRequest>
         // 循环内 AddComponent/RemoveComponent 属结构变更：原生创建仍在循环内完成，ECS 写回收集到循环外。
         var toAddNative = new List<(Entity entity, UnitNative native)>();
         var toRemoveRequest = new List<Entity>();
+        var born = new List<Entity>();
 
         Query.ForEachEntity((ref UnitCreateNativeRequest request, Entity entity) =>
         {
@@ -52,7 +53,16 @@ public class UnitCreateNativeSystem : QuerySystem<UnitCreateNativeRequest>
         foreach (var (entity, native) in toAddNative)
         {
             if (!entity.IsNull && !entity.HasComponent<UnitNative>())
+            {
                 entity.AddComponent(native);
+                born.Add(entity);
+            }
+        }
+
+        foreach (var entity in born)
+        {
+            if (!entity.IsNull)
+                GameplayEvents.Emit(entity.Store, new UnitBornEvent { unit = entity }, entity, entity);
         }
 
         foreach (var entity in toRemoveRequest)

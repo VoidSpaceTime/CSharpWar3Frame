@@ -99,18 +99,24 @@ public class TimerTaskSystem : QuerySystem<TimerTask>, ITimedSystem
             if (owner.IsNull)
                 continue;
 
+            var reborn = false;
             if (owner.TryGetComponent<UnitLifeState>(out var aliveState))
             {
                 aliveState.isAlive = true;
                 aliveState.lifePhase = UnitLifecyclePhase.Alive;
                 aliveState.rebornTime = 0f;
                 owner.AddComponent(aliveState);
+                // 复活后清除针对该单位的目标死亡链深，避免后续死亡/丢失串用旧深度。
+                UnitHelper.ResetTargetDeathDepthFor(owner);
                 // ECS 生命回满，与原生层复活回满保持一致，避免复活后第一次受击即死。
                 UnitHelper.RestoreHealth(owner);
+                reborn = true;
             }
 
             // 复活回满与显示由 Native 层消费该请求执行；这里只写意图。
             owner.AddComponent(new UnitRebornNativeRequest { show = true });
+            if (reborn)
+                GameplayEvents.Emit(owner.Store, new UnitRebornEvent { unit = owner }, owner, owner);
         }
 
         foreach (var entity in toRemoveTimer)

@@ -80,18 +80,22 @@ public static class AuraBinder
         }
     }
 
-    /// <summary>发射器移除前调用：断开全部成员，并按 duration 语义回收或保留 Buff。</summary>
-    public static void Release(Entity emitter)
+    /// <summary>
+    /// 发射器移除前调用：断开全部成员，并按 duration 语义回收或保留 Buff。
+    /// chainDepth 用于外部触发（如区域反应）引起的移除，使离场与 Buff 移除事件继承该链深。
+    /// </summary>
+    public static void Release(Entity emitter, int chainDepth = -1)
     {
         GameContext.RequireSync();
         if (emitter.IsNull || !emitter.TryGetComponent<AuraPayload>(out var payload))
             return;
 
-        ClearMembers(emitter, payload);
+        ClearMembers(emitter, payload, chainDepth);
     }
 
-    private static void ClearMembers(Entity emitter, in AuraPayload payload)
+    private static void ClearMembers(Entity emitter, in AuraPayload payload, int chainDepth = -1)
     {
+        var effectiveDepth = ResolveDepth(emitter, chainDepth);
         var links = new List<Entity>();
         foreach (var link in emitter.GetIncomingLinks<AuraMemberLink>())
             links.Add(link.Entity);
@@ -106,10 +110,17 @@ public static class AuraBinder
 
             if (!unit.IsNull)
             {
-                EmitExited(emitter, unit);
-                RemoveIfUncovered(emitter.Store, emitter, unit, payload);
+                EmitExited(emitter, unit, effectiveDepth);
+                RemoveIfUncovered(emitter.Store, emitter, unit, payload, effectiveDepth);
             }
         }
+    }
+
+    /// <summary>合并显式链深与发射器自身链深；显式值为负时只取发射器链深。</summary>
+    private static int ResolveDepth(Entity emitter, int chainDepth)
+    {
+        var emitterDepth = TriggerChainRules.DepthOf(emitter);
+        return chainDepth < 0 ? emitterDepth : Math.Max(chainDepth, emitterDepth);
     }
 
     private static bool TryGetCenter(Entity emitter, out Position center)
@@ -192,6 +203,7 @@ public static class AuraBinder
         // 非正时长在覆盖期按永久处理；离开时重新解析时长以决定是否回收。
         var runtimeDuration = duration <= 0f ? -1f : duration;
         var source = payload.caster.IsNull ? emitter : payload.caster;
+        var chainDepth = TriggerChainRules.DepthOf(emitter);
 
         var buff = BuffHelper.ApplyBuff(store, unit, source, new BuffSpec(
             buffId: payload.buffId,
@@ -204,7 +216,7 @@ public static class AuraBinder
             onDuplicate: BuffRefreshBehavior.RefreshDuration,
             tickInterval: 0f,
             tickActionId: null,
-            tags: BuffTag.None));
+            tags: BuffTag.None), chainDepth);
 
         // 通用永久 Buff 不刷新时长；Aura 公式从正值切为非正值时仍须更新既有实例。
         if (runtimeDuration < 0f && !buff.IsNull && buff.TryGetComponent<Duration>(out var applied) && applied.remaining >= 0f)
@@ -220,7 +232,7 @@ public static class AuraBinder
             payload.caster, payload.ability, unit, emitter, spec, fallback);
     }
 
-    private static void RemoveIfUncovered(EntityStore store, Entity emitter, Entity unit, in AuraPayload payload)
+    private static void RemoveIfUncovered(EntityStore store, Entity emitter, Entity unit, in AuraPayload payload, int chainDepth = -1)
     {
         var buff = BuffHelper.FindBuffOnAttr(unit, payload.buffId, payload.attrTypeId);
         if (buff.IsNull)
@@ -232,6 +244,8 @@ public static class AuraBinder
         var duration = ResolveFloat(payload.duration, payload.fallbackDuration, emitter, unit, payload);
         if (duration > 0f)
         {
+            // 保留的限时 Buff 继承本次移除链深，使后续自然到期事件不超过 MaxDepth。
+            BuffHelper.ApplyChainDepth(buff, ResolveDepth(emitter, chainDepth));
             // 已限时的实例保留剩余时间；若公式在离开时才转正，为原永久实例启动倒计时。
             if (buff.TryGetComponent<Duration>(out var active) && active.remaining < 0f)
                 BuffHelper.RefreshBuffLifetime(buff, duration);
@@ -241,6 +255,7 @@ public static class AuraBinder
         if (buff.TryGetComponent<ModifyTarget>(out var target) && !target.target.IsNull)
             target.target.AddTag<AttrDirty>();
 
+        BuffHelper.EmitRemoved(buff, BuffRemoveReason.Removed, unit, ResolveDepth(emitter, chainDepth));
         buff.DeleteEntity();
     }
 
@@ -277,11 +292,12 @@ public static class AuraBinder
             {
                 eventTypeId = EventTypeRegistry.Get<AuraEnteredEvent>(),
                 source = ResolveOwner(emitter),
-                target = unit
+                target = unit,
+                chainDepth = TriggerChainRules.DepthOf(emitter)
             });
     }
 
-    private static void EmitExited(Entity emitter, Entity unit)
+    private static void EmitExited(Entity emitter, Entity unit, int chainDepth = -1)
     {
         if (!ShouldEmitMembership(emitter))
             return;
@@ -292,7 +308,8 @@ public static class AuraBinder
             {
                 eventTypeId = EventTypeRegistry.Get<AuraExitedEvent>(),
                 source = ResolveOwner(emitter),
-                target = unit
+                target = unit,
+                chainDepth = ResolveDepth(emitter, chainDepth)
             });
     }
 

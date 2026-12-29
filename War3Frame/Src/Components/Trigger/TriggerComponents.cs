@@ -53,6 +53,21 @@ public static class EventTypeRegistry
         Register<ProjectileExpiredEvent>();
         Register<AuraEnteredEvent>();
         Register<AuraExitedEvent>();
+        Register<CastStartedEvent>();
+        Register<CastCommittedEvent>();
+        Register<CastFinishedEvent>();
+        Register<CastInterruptedEvent>();
+        Register<ItemPickedEvent>();
+        Register<ItemEquippedEvent>();
+        Register<ItemUnequippedEvent>();
+        Register<ItemUsedEvent>();
+        Register<UnitBornEvent>();
+        Register<UnitRebornEvent>();
+        Register<UnitPooledEvent>();
+        Register<UnitUnpooledEvent>();
+        Register<BuffRemovedEvent>();
+        Register<AbilityGrantedEvent>();
+        Register<AbilityRemovedEvent>();
     }
 }
 

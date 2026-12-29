@@ -145,6 +145,24 @@ public static class TriggerActionRegistry
             commandToken = War3Frame.Src.Systems.Unit.MoveSystem.NextCommandToken(),
             issued = false
         });
+        // 仅走位中的施法会被 Move 取消；普通前摇/引导不记录，避免无关打断误继承。
+        if (mover.TryGetComponent<CastState>(out var movingCast)
+            && movingCast.phase == CastPhase.MovingToCast)
+        {
+            var depth = NextDepth(ctx);
+            if (mover.TryGetComponent<MoveChainDepth>(out var existing))
+            {
+                if (depth > existing.chainDepth)
+                {
+                    existing.chainDepth = depth;
+                    mover.AddComponent(existing);
+                }
+            }
+            else
+            {
+                mover.AddComponent(new MoveChainDepth { chainDepth = depth });
+            }
+        }
     }
 
     /// <summary>
@@ -163,7 +181,8 @@ public static class TriggerActionRegistry
             ability = ability,
             targetUnit = GetE(a.paramE, 1),
             targetX = GetF(a.paramF, 0),
-            targetY = GetF(a.paramF, 1)
+            targetY = GetF(a.paramF, 1),
+            chainDepth = NextDepth(ctx)
         });
     }
 
@@ -175,7 +194,7 @@ public static class TriggerActionRegistry
         if (target.IsNull || string.IsNullOrEmpty(buffId))
             return;
 
-        BuffHelper.RemoveBuff(target, buffId);
+        BuffHelper.RemoveBuff(target, buffId, NextDepth(ctx));
     }
 
     /// <summary>内置：清除事件目标全部减益 buff。</summary>
@@ -186,7 +205,7 @@ public static class TriggerActionRegistry
         if (target.IsNull)
             return;
 
-        BuffHelper.PurgeDebuffs(ctx.Store, target);
+        BuffHelper.PurgeDebuffs(ctx.Store, target, NextDepth(ctx));
     }
 
     /// <summary>内置：击杀事件目标；只推进 ECS 生命状态，原生移除由生命周期系统执行。</summary>
@@ -197,7 +216,26 @@ public static class TriggerActionRegistry
         if (target.IsNull)
             return;
 
-        UnitHelper.KillUnit(target, TriggerConditionRegistry.GetEventSource(ctx), NextDepth(ctx));
+        var depth = NextDepth(ctx);
+        var died = UnitHelper.KillUnit(target, TriggerConditionRegistry.GetEventSource(ctx), depth);
+        // 仅真正发生死亡时登记打断深度；对已死亡目标重复 Kill 不得改写打断链深。
+        if (died && !target.IsNull && target.HasComponent<CastState>())
+            MergeInterruptDepth(target, depth);
+    }
+
+    /// <summary>写入/合并触发打断深度，同一帧多次打断时保留较深链深。</summary>
+    private static void MergeInterruptDepth(Entity target, int chainDepth)
+    {
+        if (target.TryGetComponent<CastInterruptDepth>(out var existing))
+        {
+            if (chainDepth > existing.chainDepth)
+            {
+                existing.chainDepth = chainDepth;
+                target.AddComponent(existing);
+            }
+            return;
+        }
+        target.AddComponent(new CastInterruptDepth { chainDepth = chainDepth });
     }
 
     /// <summary>内置：打断事件目标施法/吟唱，挂 CastInterruptedTag 由施法系统收尾。</summary>
@@ -209,6 +247,7 @@ public static class TriggerActionRegistry
             return;
 
         target.AddTag<CastInterruptedTag>();
+        MergeInterruptDepth(target, NextDepth(ctx));
     }
 
     /// <summary>下一跳链深 = 当前事件链深 + 1，供动作创建的请求实体携带。</summary>

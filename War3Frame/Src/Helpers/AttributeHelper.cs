@@ -250,7 +250,11 @@ public static partial class AttributeHelper
             foreach (var link in modifiers)
                 modsToDelete.Add(link.Entity);
             foreach (var mod in modsToDelete)
+            {
+                if (!mod.IsNull && mod.TryGetComponent<Buff>(out _))
+                    BuffHelper.EmitRemoved(mod, BuffRemoveReason.Removed, entity);
                 mod.DeleteEntity();
+            }
 
             entity.RemoveRelation<HasAttr, Entity>(attr);
             attr.DeleteEntity();

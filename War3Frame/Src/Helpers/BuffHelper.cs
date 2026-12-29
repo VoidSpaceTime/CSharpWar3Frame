@@ -62,7 +62,7 @@ internal class DealDamageTickAction : IBuffTickAction
             return; // 无有效来源，跳过（避免产生无源伤害）
         }
 
-        // 创建伤害请求
+        // 创建伤害请求：继承 Buff 实体的触发链深，避免周期伤害重置链深绕过 MaxDepth
         store.CreateEntity(
             new DamageRequest
             {
@@ -77,7 +77,8 @@ internal class DealDamageTickAction : IBuffTickAction
                     source = sourceUnit,
                     target = target
                 }
-            }
+            },
+            new TriggerChain { depth = TriggerChainRules.DepthOf(buffEntity) }
         );
     }
 }
@@ -231,6 +232,7 @@ public static class BuffHelper
             if (buff.IsNull) continue;
             if (buff.TryGetComponent<ModifyTarget>(out var target) && !target.target.IsNull)
                 target.target.AddTag<AttrDirty>();
+            EmitRemoved(buff, BuffRemoveReason.Removed, unit);
             buff.DeleteEntity();
         }
     }
@@ -238,7 +240,7 @@ public static class BuffHelper
     /// <summary>
     ///     移除单位身上的指定 Buff
     /// </summary>
-    public static void RemoveBuff(Entity unit, string buffId)
+    public static void RemoveBuff(Entity unit, string buffId, int chainDepth = -1)
     {
         GameContext.RequireSync();
         // 同名 buff 可作用于多个属性，按 buffId 移除时删除全部实例；先收集再删除。
@@ -260,6 +262,7 @@ public static class BuffHelper
             {
                 target.target.AddTag<AttrDirty>();
             }
+            EmitRemoved(buff, BuffRemoveReason.Removed, unit, chainDepth);
             buff.DeleteEntity();
         }
     }
@@ -291,6 +294,7 @@ public static class BuffHelper
 
         foreach (var buff in toDelete)
         {
+            EmitRemoved(buff, BuffRemoveReason.Removed, unit);
             buff.DeleteEntity();
         }
 
@@ -393,7 +397,7 @@ public static class BuffHelper
     /// <summary>
     ///     应用 Buff（统一入口）
     /// </summary>
-    public static Entity ApplyBuff(EntityStore store, Entity unit, Entity source, BuffSpec spec)
+    public static Entity ApplyBuff(EntityStore store, Entity unit, Entity source, BuffSpec spec, int chainDepth = 0)
     {
         GameContext.RequireSync();
         // 实例身份 = (buffId, 目标属性)：同名 buff 作用于不同属性时各自独立。
@@ -401,10 +405,38 @@ public static class BuffHelper
 
         if (!existing.IsNull)
         {
-            return HandleExistingBuff(store, unit, source, existing, spec);
+            return HandleExistingBuff(store, unit, source, existing, spec, chainDepth);
         }
 
-        return CreateBuffInternal(store, unit, source, spec);
+        return CreateBuffInternal(store, unit, source, spec, chainDepth);
+    }
+
+    /// <summary>广播 Buff 移除事件；优先使用调用方给出的单位，否则沿 ModifyTarget→AttrOwner 反查。</summary>
+    internal static void EmitRemoved(Entity buffEntity, BuffRemoveReason reason, Entity unitHint = default, int chainDepth = -1)
+    {
+        if (buffEntity.IsNull)
+            return;
+        var store = buffEntity.Store;
+        if (store == null || !buffEntity.TryGetComponent<Buff>(out var buff))
+            return;
+        if (chainDepth < 0)
+            chainDepth = TriggerChainRules.DepthOf(buffEntity);
+
+        var unit = unitHint;
+        if (unit.IsNull
+            && buffEntity.TryGetComponent<ModifyTarget>(out var modifyTarget)
+            && !modifyTarget.target.IsNull
+            && modifyTarget.target.TryGetComponent<AttrOwner>(out var attrOwner))
+        {
+            unit = attrOwner.owner;
+        }
+
+        GameplayEvents.Emit(store, new BuffRemovedEvent
+        {
+            unit = unit,
+            buffId = buff.buffId,
+            reason = reason
+        }, unit, unit, chainDepth);
     }
 
     /// <summary>
@@ -448,8 +480,9 @@ public static class BuffHelper
     ///     决策依据是新请求的 onDuplicate，而非旧 buff 上记录的 refreshBehavior。
     /// </summary>
     private static Entity HandleExistingBuff(
-        EntityStore store, Entity unit, Entity source, Entity existing, BuffSpec spec)
+        EntityStore store, Entity unit, Entity source, Entity existing, BuffSpec spec, int chainDepth)
     {
+        var effectiveDepth = Math.Max(chainDepth, TriggerChainRules.DepthOf(existing));
         if (spec.duration <= 0f)
         {
             // 永久 buff 没有时长可刷新：叠层类只叠层；Replace 删旧建新；其余返回既有。
@@ -457,11 +490,13 @@ public static class BuffHelper
             {
                 case BuffRefreshBehavior.AddStack:
                 case BuffRefreshBehavior.RefreshAndStack:
-                    RefreshCore(existing, spec, refresh: false, stack: true);
+                    if (RefreshCore(existing, spec, refresh: false, stack: true))
+                        ApplyChainDepth(existing, effectiveDepth);
                     return existing;
                 case BuffRefreshBehavior.RefreshDuration:
                     // 永久 buff 没有时长可刷新，只按新值更新贡献（值不同才写并打脏）。
-                    RefreshCore(existing, spec, refresh: false, stack: false);
+                    if (RefreshCore(existing, spec, refresh: false, stack: false))
+                        ApplyChainDepth(existing, effectiveDepth);
                     return existing;
                 case BuffRefreshBehavior.Replace:
                     break;
@@ -479,8 +514,9 @@ public static class BuffHelper
             case BuffRefreshBehavior.Replace:
                 // 删旧建新：以新 spec 完整生效
                 DirtyAttr(existing);
+                EmitRemoved(existing, BuffRemoveReason.Replaced, unit, effectiveDepth);
                 existing.DeleteEntity();
-                return CreateBuffInternal(store, unit, source, spec);
+                return CreateBuffInternal(store, unit, source, spec, effectiveDepth);
 
             case BuffRefreshBehavior.ReplaceIfLonger:
                 // 独占控制：仅当新 duration 更长时才替换（取最晚结束时间）
@@ -488,25 +524,29 @@ public static class BuffHelper
                     oldDuration.remaining >= 0f && spec.duration > oldDuration.remaining)
                 {
                     DirtyAttr(existing);
+                    EmitRemoved(existing, BuffRemoveReason.Replaced, unit, effectiveDepth);
                     existing.DeleteEntity();
-                    return CreateBuffInternal(store, unit, source, spec);
+                    return CreateBuffInternal(store, unit, source, spec, effectiveDepth);
                 }
                 // 旧 buff 剩余更长，保持旧的
                 return existing;
 
             case BuffRefreshBehavior.RefreshDuration:
                 // 刷新时长（用新 spec 的 duration，修正 P2）
-                RefreshCore(existing, spec, refresh: true, stack: false);
+                if (RefreshCore(existing, spec, refresh: true, stack: false))
+                    ApplyChainDepth(existing, effectiveDepth);
                 break;
 
             case BuffRefreshBehavior.AddStack:
                 // 仅叠层
-                RefreshCore(existing, spec, refresh: false, stack: true);
+                if (RefreshCore(existing, spec, refresh: false, stack: true))
+                    ApplyChainDepth(existing, effectiveDepth);
                 break;
 
             case BuffRefreshBehavior.RefreshAndStack:
                 // 刷新 + 叠层
-                RefreshCore(existing, spec, refresh: true, stack: true);
+                if (RefreshCore(existing, spec, refresh: true, stack: true))
+                    ApplyChainDepth(existing, effectiveDepth);
                 break;
         }
 
@@ -518,12 +558,22 @@ public static class BuffHelper
     ///     时长刷新用新 spec 的 duration（修正 P2）；值更新按当前层数重算并打脏（P3）。
     ///     叠层型（有 BuffStacks）buff 的属性值由层数决定，刷新时长不改变值。
     /// </summary>
-    private static void RefreshCore(Entity existing, BuffSpec spec, bool refresh, bool stack)
+    private static bool RefreshCore(Entity existing, BuffSpec spec, bool refresh, bool stack)
     {
         var valueChanged = false;
+        var stateChanged = false;
 
         if (refresh)
+        {
+            (float remaining, float total)? before = existing.TryGetComponent<Duration>(out var oldDuration)
+                ? (oldDuration.remaining, oldDuration.total)
+                : null;
             RefreshBuffLifetime(existing, spec.duration);
+            if (existing.TryGetComponent<Duration>(out var newDuration)
+                && (!before.HasValue || before.Value.remaining != newDuration.remaining
+                    || before.Value.total != newDuration.total))
+                stateChanged = true;
+        }
 
         var hasStacks = existing.TryGetComponent<BuffStacks>(out _);
 
@@ -533,6 +583,7 @@ public static class BuffHelper
             {
                 existing.AddComponent(stacks);
                 valueChanged = true;
+                stateChanged = true;
             }
         }
         else if (!hasStacks && existing.TryGetComponent<ModifyValue>(out var mod))
@@ -544,6 +595,7 @@ public static class BuffHelper
                 mod.value = nextValue;
                 existing.AddComponent(mod);
                 valueChanged = true;
+                stateChanged = true;
             }
         }
         // 叠层型（hasStacks）且非叠层刷新：值由层数决定，保持不变。
@@ -561,6 +613,8 @@ public static class BuffHelper
         {
             DirtyAttr(existing);
         }
+
+        return stateChanged;
     }
 
     /// <summary>刷新 Buff 的剩余时长，保留累计存活时间并清除旧到期标记。</summary>
@@ -580,7 +634,7 @@ public static class BuffHelper
     ///     创建 Buff 实体的核心逻辑（不查重，供 ApplyBuff 与 Replace 重建使用）
     ///     按 BuffSpec.kind 定型：Attribute 挂 ModifyValue；Tick/PureTag 不挂（Tick 的 tick 由行为读 tickValue）。
     /// </summary>
-    internal static Entity CreateBuffInternal(EntityStore store, Entity unit, Entity source, BuffSpec spec)
+    internal static Entity CreateBuffInternal(EntityStore store, Entity unit, Entity source, BuffSpec spec, int chainDepth = 0)
     {
         if (unit.IsNull || !ReferenceEquals(store, unit.Store)
             || (!source.IsNull && !ReferenceEquals(store, source.Store)))
@@ -641,8 +695,26 @@ public static class BuffHelper
         }
 
         attrEntity.AddTag<AttrDirty>();
+        ApplyChainDepth(buff, chainDepth);
 
         return buff;
+    }
+
+    /// <summary>把触发链深写入 Buff 实体；仅保留较大的链深，供后续自然到期/光环移除等事件继承。</summary>
+    internal static void ApplyChainDepth(Entity buff, int chainDepth)
+    {
+        if (buff.IsNull || chainDepth <= 0)
+            return;
+        if (buff.TryGetComponent<TriggerChain>(out var chain))
+        {
+            if (chain.depth < chainDepth)
+            {
+                chain.depth = chainDepth;
+                buff.AddComponent(chain);
+            }
+            return;
+        }
+        buff.AddComponent(new TriggerChain { depth = chainDepth });
     }
 
     /// <summary>
@@ -766,7 +838,7 @@ public static class BuffHelper
     /// <summary>
     ///     净化目标身上所有 Debuff（位运算按 BuffTag.Debuff 判定）
     /// </summary>
-    public static void PurgeDebuffs(EntityStore store, Entity unit)
+    public static void PurgeDebuffs(EntityStore store, Entity unit, int chainDepth = -1)
     {
         GameContext.RequireSync();
         var toDelete = new List<Entity>();
@@ -789,6 +861,7 @@ public static class BuffHelper
         // 删 buff 本身
         foreach (var buff in toDelete)
         {
+            EmitRemoved(buff, BuffRemoveReason.Purged, unit, chainDepth);
             buff.DeleteEntity();
         }
 

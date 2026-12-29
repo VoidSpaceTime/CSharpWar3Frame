@@ -38,6 +38,17 @@ public static partial class AbilityHelper
     {
         GameContext.RequireSync();
         if (ability.IsNull) return;
+
+        // 槽位技能统一走槽位移除流程，避免绕过 OnRemoved、槽位计数和 AbilityRemovedEvent。
+        if (ability.TryGetComponent<AbilitySlotIndex>(out var slotIndex)
+            && ability.TryGetComponent<AbilityOwner>(out var owner)
+            && !owner.owner.IsNull
+            && owner.owner.HasComponent<AbilitySlotContainer>())
+        {
+            if (AbilitySlotHelper.RemoveAbilityFromSlot(owner.owner, slotIndex.slotIndex))
+                return;
+        }
+
         RemoveAllStats(ability);
         ability.DeleteEntity();
     }

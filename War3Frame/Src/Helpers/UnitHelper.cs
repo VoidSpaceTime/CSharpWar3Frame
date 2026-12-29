@@ -123,10 +123,69 @@ public static class UnitHelper
             target = unit,
             chainDepth = chainDepth
         });
+        // 死亡会打断当前施法/引导：死者自身正在施法时挂起打断深度。
+        if (chainDepth > 0 && unit.HasComponent<CastState>())
+            MergePendingCastInterrupt(unit, chainDepth);
+
+        // 以死者为目标的施法：把该次死亡链深记录到施法者 CastState（覆盖写入，最新死亡为准），
+        // 即使尸体先被回收也能在目标丢失时读取；复活会重置该字段。
+        var targetCasts = new List<(Entity caster, CastState cast)>();
+        unit.Store.Query<CastState>().ForEachEntity((ref CastState cast, Entity caster) =>
+        {
+            if (cast.targetUnit == unit)
+                targetCasts.Add((caster, cast));
+        });
+        foreach (var entry in targetCasts)
+        {
+            var caster = entry.caster;
+            if (caster.IsNull)
+                continue;
+            var cast = entry.cast;
+            cast.targetDeathDepth = chainDepth;
+            caster.AddComponent(cast);
+        }
         return true;
     }
 
     #endregion
+
+    /// <summary>目标复活时重置以其为目标的施法者目标死亡链深，避免后续目标丢失串用旧深度。</summary>
+    internal static void ResetTargetDeathDepthFor(Entity target)
+    {
+        if (target.IsNull)
+            return;
+
+        var targetCasts = new List<(Entity caster, CastState cast)>();
+        target.Store.Query<CastState>().ForEachEntity((ref CastState cast, Entity caster) =>
+        {
+            if (cast.targetUnit == target && cast.targetDeathDepth != 0)
+                targetCasts.Add((caster, cast));
+        });
+        foreach (var entry in targetCasts)
+        {
+            var caster = entry.caster;
+            if (caster.IsNull)
+                continue;
+            var cast = entry.cast;
+            cast.targetDeathDepth = 0;
+            caster.AddComponent(cast);
+        }
+    }
+
+    /// <summary>向施法者合并挂起打断链深，保留较大值。</summary>
+    private static void MergePendingCastInterrupt(Entity caster, int chainDepth)
+    {
+        if (caster.TryGetComponent<PendingCastInterrupt>(out var pending))
+        {
+            if (chainDepth > pending.chainDepth)
+            {
+                pending.chainDepth = chainDepth;
+                caster.AddComponent(pending);
+            }
+            return;
+        }
+        caster.AddComponent(new PendingCastInterrupt { chainDepth = chainDepth });
+    }
 
     #region 单位池
 
@@ -158,6 +217,7 @@ public static class UnitHelper
         state.lifePhase = UnitLifecyclePhase.Pooled;
         unit.AddComponent(state);
         unit.AddComponent(new UnitRebornNativeRequest { show = false });
+        GameplayEvents.Emit(unit.Store, new UnitPooledEvent { unit = unit }, unit, unit);
         return true;
     }
 
@@ -180,8 +240,10 @@ public static class UnitHelper
         state.isAlive = true;
         state.lifePhase = UnitLifecyclePhase.Alive;
         unit.AddComponent(state);
+        ResetTargetDeathDepthFor(unit);
         RestoreHealth(unit);
         unit.AddComponent(new UnitRebornNativeRequest { show = true });
+        GameplayEvents.Emit(unit.Store, new UnitUnpooledEvent { unit = unit }, unit, unit);
         return true;
     }
 

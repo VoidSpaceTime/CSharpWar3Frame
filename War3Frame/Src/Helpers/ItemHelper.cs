@@ -1,6 +1,7 @@
 using Friflo.Engine.ECS;
 using War3Frame.Components;
 using War3Frame.Components.Item;
+using War3Frame.Src.Components;
 using War3Frame.Src.Systems;
 
 namespace War3Frame;
@@ -108,10 +109,25 @@ public static class ItemHelper
         GameContext.RequireSync();
         if (item.IsNull) return;
 
+        var wasEquipped = item.Tags.Has<ItemEquippedTag>();
+        var owner = item.TryGetComponent<ItemOwner>(out var ownerComp) ? ownerComp.unit : default;
+        var slotIndex = item.TryGetComponent<ItemSlotIndex>(out var slotComp) ? slotComp.index : -1;
+
         item.RemoveTag<ItemEquippedTag>();
         item.AddTag<ItemInventoryTag>();
         item.AddComponent(new ItemAttrRemoveRequest());
         item.RemoveComponent<ItemAttrApplyRequest>();
+
+        if (wasEquipped && !owner.IsNull)
+        {
+            GameplayEvents.Emit(item.Store, new ItemUnequippedEvent
+            {
+                unit = owner,
+                item = item,
+                slotIndex = slotIndex,
+                dropped = false
+            }, owner, owner);
+        }
     }
 
     /// <summary>
@@ -142,7 +158,7 @@ public static class ItemHelper
     /// 施法生效点消耗消耗品：只有 `isConsumable` 且未进入销毁流程时创建销毁请求。
     /// 被前摇打断的施法不会走到这里，因此不会误扣。
     /// </summary>
-    internal static void ConsumeOnCast(Entity item)
+    internal static void ConsumeOnCast(Entity item, int chainDepth = 0)
     {
         if (item.IsNull || item.Tags.Has<ItemDestroyPendingTag>())
             return;
@@ -150,19 +166,21 @@ public static class ItemHelper
         if (!item.TryGetComponent<ItemBase>(out var data) || !data.isConsumable)
             return;
 
-        RequestDestroy(item);
+        RequestDestroy(item, chainDepth);
     }
 
     /// <summary>
     /// 请求通过受控流程销毁物品及其 companion ability。
+    /// chainDepth 用于施法消耗链路，使后续卸下与被动事件继承触发链深。
     /// </summary>
-    public static Entity RequestDestroy(Entity item)
+    public static Entity RequestDestroy(Entity item, int chainDepth = 0)
     {
         GameContext.RequireSync();
         if (item.IsNull)
             return default;
 
-        return item.Store.CreateEntity(new ItemDestroyRequest { item = item });
+        return item.Store.CreateEntity(new ItemDestroyRequest { item = item },
+            new TriggerChain { depth = chainDepth });
     }
 
     /// <summary>清理地面视觉并取消尚未消费的创建请求。</summary>

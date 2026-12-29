@@ -112,6 +112,11 @@ public static class AbilitySlotHelper
         container.currentCount++;
         unit.AddComponent(container);
 
+        GameplayEvents.Emit(unit.Store, new AbilityGrantedEvent
+        {
+            unit = unit,
+            ability = ability
+        }, unit, unit);
         AbilityEffectHelper.TriggerBehaviorEffect(unit, ability, AbilityBehaviorTrigger.OnGranted, unit);
         return true;
     }
@@ -169,6 +174,11 @@ public static class AbilitySlotHelper
             unit.AddComponent(container);
         }
 
+        GameplayEvents.Emit(unit.Store, new AbilityRemovedEvent
+        {
+            unit = unit,
+            ability = ability.Value
+        }, unit, unit);
         AbilityEffectHelper.TriggerBehaviorEffect(unit, ability.Value, AbilityBehaviorTrigger.OnRemoved, unit);
 
         DetachRuntime(ability.Value);

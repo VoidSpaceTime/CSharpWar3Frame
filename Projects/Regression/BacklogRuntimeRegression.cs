@@ -2,6 +2,7 @@ using System.Reflection;
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
 using War3Frame.Components;
+using War3Frame.Components.Item;
 using War3Frame.Helpers;
 using War3Frame.Src.Components;
 using War3Frame.Src.Systems;
@@ -9,6 +10,7 @@ using War3Frame.Src.Systems.Time;
 using War3Frame.Src.Systems.Unit;
 using War3Frame.Systems;
 using War3Frame.Systems.Native;
+using War3Frame.Systems.Time;
 using War3Frame.TemplateInit;
 
 namespace War3Frame.Regression;
@@ -68,6 +70,15 @@ internal static class BacklogRuntimeRegression
         tests.Add(new(Group, "NATIVE-persistent-string-registration", PersistentStringRegistration));
         tests.Add(new(Group, "HOTKEY-command-binding", HotkeyCommandBinding));
         tests.Add(new(Group, "HOTKEY-customize-and-capture", HotkeyCustomizeAndCapture));
+        tests.Add(new(Group, "EVENT-cast-lifecycle", CoreEventCastLifecycle));
+        tests.Add(new(Group, "EVENT-chain-depth-guard", CoreEventChainDepthGuard));
+        tests.Add(new(Group, "EVENT-cross-domain-chain-depth", CoreEventCrossDomainChainDepth));
+        tests.Add(new(Group, "EVENT-chain-depth-expiry-loop", CoreEventChainDepthExpiryLoop));
+        tests.Add(new(Group, "EVENT-chain-depth-derived-events", CoreEventChainDepthDerivedEvents));
+        tests.Add(new(Group, "EVENT-chain-depth-tick-postprocess", CoreEventChainDepthTickPostProcess));
+        tests.Add(new(Group, "EVENT-chain-depth-interrupt-cost", CoreEventChainDepthInterruptCost));
+        tests.Add(new(Group, "EVENT-item-buff-ability", CoreEventItemBuffAbility));
+        tests.Add(new(Group, "EVENT-unit-lifecycle", CoreEventUnitLifecycle));
     }
 
     /// <summary>超距施法覆盖待决移动任务时，旧任务必须得到取消终态，新施法状态保留。</summary>
@@ -280,6 +291,1976 @@ internal static class BacklogRuntimeRegression
             UIHitRegistry.Reset();
             UIRuntime.NativeReady = previousNative;
         }
+    }
+
+    /// <summary>核心事件：施法 Started/Committed/Finished/Interrupted 与触发器消费/清理。</summary>
+    private static void CoreEventCastLifecycle()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = Ability(store, "event-cast", range: 1000f, castPoint: 0.1f);
+        var secondAbility = Ability(store, "event-cast-2", range: 1000f, castPoint: 0.1f);
+        var root = new SystemRoot(store);
+        root.Add(new CastRequestSystem());
+        root.Add(new CastingSystem());
+        root.Add(new ChannelingSystem());
+        root.Add(new TriggerSystem());
+
+        var fired = 0;
+        var actionId = TriggerActionRegistry.Register((_, _) => fired++);
+        TriggerHelper.Register(store, b => b.OnEvent<CastFinishedEvent>().Then(new TriggerAction { actionId = actionId }));
+
+        // 无效请求：不产生 Started，也不应影响后续合法施法
+        unit.AddComponent(new CastRequest { ability = default, targetX = 100f, targetY = 0f });
+        root.Update(new UpdateTick(0.01f, 0.01f));
+        Check.That(store.Query<CastStartedEvent>().Count == 0, "invalid cast request emits no event");
+
+        unit.AddComponent(new CastRequest { ability = ability, targetX = 100f, targetY = 0f });
+        root.Update(new UpdateTick(0.05f, 0.06f));
+        root.Update(new UpdateTick(0.05f, 0.11f));
+
+        var started = store.Query<CastStartedEvent>();
+        Check.That(started.Count == 1 && store.Query<CastCommittedEvent>().Count == 1
+            && store.Query<CastFinishedEvent>().Count == 1 && store.Query<CastInterruptedEvent>().Count == 0,
+            "normal cast emits started/committed/finished once");
+        var startedEventEntity = started.Entities.First();
+        var startedEvent = startedEventEntity.GetComponent<CastStartedEvent>();
+        Check.That(startedEvent.caster == unit && startedEvent.ability == ability
+            && MathF.Abs(startedEvent.targetX - 100f) < 0.01f,
+            "cast started event carries caster/ability/target");
+        var startedMarker = startedEventEntity.GetComponent<TriggerEventMarker>();
+        Check.That(startedMarker.eventTypeId == EventTypeRegistry.Get<CastStartedEvent>()
+            && startedMarker.source == unit && startedMarker.target == unit
+            && fired == 1, "cast event is registered with marker and consumed by TriggerSpec");
+        var committedEvent = store.Query<CastCommittedEvent>().Entities.First().GetComponent<CastCommittedEvent>();
+        var finishedEvent = store.Query<CastFinishedEvent>().Entities.First().GetComponent<CastFinishedEvent>();
+        Check.That(committedEvent.caster == unit && committedEvent.ability == ability
+            && finishedEvent.caster == unit && finishedEvent.ability == ability,
+            "cast committed/finished events carry caster/ability");
+
+        // 打断：Started 再产生一次，Interrupted 产生一次，Finished 不增加
+        unit.AddComponent(new CastRequest { ability = ability, targetX = 100f, targetY = 0f });
+        root.Update(new UpdateTick(0.01f, 0.11f));
+        unit.AddTag<CastInterruptedTag>();
+        root.Update(new UpdateTick(0.05f, 0.16f));
+        Check.That(store.Query<CastStartedEvent>().Count == 2
+            && store.Query<CastInterruptedEvent>().Count == 1
+            && store.Query<CastFinishedEvent>().Count == 1,
+            "interrupted cast emits interrupted without finished");
+
+        // 替换：另一技能的新请求先中断旧施法再启动新施法
+        unit.AddComponent(new CastRequest { ability = ability, targetX = 100f, targetY = 0f });
+        root.Update(new UpdateTick(0.01f, 0.17f));
+        unit.AddComponent(new CastRequest { ability = secondAbility, targetX = 100f, targetY = 0f });
+        root.Update(new UpdateTick(0.01f, 0.18f));
+        Check.That(store.Query<CastStartedEvent>().Count == 4
+            && store.Query<CastInterruptedEvent>().Count == 2
+            && store.Query<CastFinishedEvent>().Count == 1,
+            "replacement interrupts old cast and starts new cast once");
+
+        var cleanup = new SystemRoot(store);
+        cleanup.Add(new EventCleanupSystem());
+        cleanup.Update(new UpdateTick(0.01f, 0.19f));
+        Check.That(store.Query<CastStartedEvent>().Count == 0
+            && store.Query<CastInterruptedEvent>().Count == 0,
+            "core events are cleaned up by EventCleanupSystem");
+    }
+
+    /// <summary>核心事件：触发链深写入 CastRequest/CastState 并受 TriggerChainRules.MaxDepth 限制。</summary>
+    private static void CoreEventChainDepthGuard()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = Ability(store, "event-chain", range: 1000f, castPoint: 0f);
+        var root = new SystemRoot(store);
+        root.Add(new CastRequestSystem());
+        root.Add(new CastingSystem());
+        root.Add(new TriggerSystem());
+        TriggerHelper.Register(store, b => b.OnEvent<CastFinishedEvent>().Then(TriggerActions.Cast(ability)));
+
+        unit.AddComponent(new CastRequest { ability = ability, targetX = 100f, targetY = 0f });
+        for (var i = 0; i < TriggerChainRules.MaxDepth + 10; i++)
+            root.Update(new UpdateTick(0.01f, 0.01f * (i + 1)));
+
+        var finished = store.Query<CastFinishedEvent>();
+        var maxDepth = -1;
+        foreach (var entity in finished.Entities)
+            maxDepth = Math.Max(maxDepth, entity.GetComponent<TriggerEventMarker>().chainDepth);
+        Check.That(finished.Count == TriggerChainRules.MaxDepth + 2,
+            $"cast chain stops at MaxDepth boundary (count={finished.Count})");
+        Check.That(maxDepth == TriggerChainRules.MaxDepth + 1,
+            $"cast chain increments depth before guard (maxDepth={maxDepth})");
+    }
+
+    /// <summary>核心事件：跨域链深 Cast → Effect → Buff Replace → BuffRemoved → Trigger 必须受限。</summary>
+    private static void CoreEventCrossDomainChainDepth()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = store.CreateEntity();
+        AbilitySpecBuilder.Create("event-chain-cross")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(0f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .OnEffect(e => e.Buff(
+                "event-chain-buff",
+                AbilityValue.Constant(5f),
+                AttributeHelper.Health,
+                ModifyType.Flat,
+                AbilityValue.Constant(1f),
+                BuffRefreshBehavior.Replace))
+            .BuildTo(ability, 1);
+
+        // 预先建立可被 Replace 的同名 Buff
+        BuffHelper.ApplyBuff(store, unit, unit, new BuffSpec(
+            buffId: "event-chain-buff", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.Replace, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.None, tickValue: 0f, kind: BuffKind.Attribute));
+
+        var root = new SystemRoot(store);
+        root.Add(new CastRequestSystem());
+        root.Add(new CastingSystem());
+        root.Add(new BuffEffectSystem());
+        root.Add(new BuffApplyResolveSystem());
+        root.Add(new TriggerSystem());
+        TriggerHelper.Register(store,
+            b => b.OnEvent<BuffRemovedEvent>().Then(TriggerActions.Cast(ability, unit)));
+
+        unit.AddComponent(new CastRequest { ability = ability, targetUnit = unit, targetX = 0f, targetY = 0f });
+        for (var i = 0; i < TriggerChainRules.MaxDepth + 10; i++)
+            root.Update(new UpdateTick(0.01f, 0.01f * (i + 1)));
+
+        var removed = store.Query<BuffRemovedEvent>();
+        var maxDepth = -1;
+        foreach (var entity in removed.Entities)
+            maxDepth = Math.Max(maxDepth, entity.GetComponent<TriggerEventMarker>().chainDepth);
+        Check.That(removed.Count == TriggerChainRules.MaxDepth + 2,
+            $"cross-domain cast/buff chain stops (count={removed.Count})");
+        Check.That(maxDepth == TriggerChainRules.MaxDepth + 1,
+            $"cross-domain chain depth increments through effect/buff (maxDepth={maxDepth})");
+    }
+
+    /// <summary>核心事件：Buff 自然到期链路保持链深并在 MaxDepth 截止。</summary>
+    private static void CoreEventChainDepthExpiryLoop()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = store.CreateEntity();
+        AbilitySpecBuilder.Create("event-chain-expiry")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(0f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .OnEffect(e => e.Buff(
+                "event-chain-expiry-buff",
+                AbilityValue.Constant(0.2f),
+                AttributeHelper.Health,
+                ModifyType.Flat,
+                AbilityValue.Constant(1f),
+                BuffRefreshBehavior.RefreshDuration))
+            .BuildTo(ability, 1);
+
+        var root = new SystemRoot(store);
+        root.Add(new CastRequestSystem());
+        root.Add(new CastingSystem());
+        root.Add(new BuffEffectSystem());
+        root.Add(new BuffApplyResolveSystem());
+        root.Add(new DurationSystem());
+        root.Add(new BuffDurationSystem());
+        root.Add(new BuffExpireSystem());
+        root.Add(new TriggerSystem());
+        TriggerHelper.Register(store,
+            b => b.OnEvent<BuffRemovedEvent>().Then(TriggerActions.Cast(ability, unit)));
+
+        unit.AddComponent(new CastRequest { ability = ability, targetUnit = unit, targetX = 0f, targetY = 0f });
+        for (var i = 0; i < (TriggerChainRules.MaxDepth + 2) * 10; i++)
+            root.Update(new UpdateTick(0.05f, 0.05f * (i + 1)));
+
+        var removed = store.Query<BuffRemovedEvent>();
+        var maxDepth = -1;
+        foreach (var entity in removed.Entities)
+            maxDepth = Math.Max(maxDepth, entity.GetComponent<TriggerEventMarker>().chainDepth);
+        Check.That(removed.Count == TriggerChainRules.MaxDepth + 2
+            && removed.Entities.All(e => e.GetComponent<BuffRemovedEvent>().reason == BuffRemoveReason.Expired),
+            $"buff expiry chain stops at MaxDepth boundary (count={removed.Count})");
+        Check.That(maxDepth == TriggerChainRules.MaxDepth + 1,
+            $"buff expiry carries incremented chain depth (maxDepth={maxDepth})");
+    }
+
+    /// <summary>核心事件：弹道过期、地面区域周期伤害与致死事件继承触发链深并受 MaxDepth 限制。</summary>
+    private static void CoreEventChainDepthDerivedEvents()
+    {
+        // 弹道过期事件继承弹道实体链深
+        var projectileStore = new EntityStore();
+        var projectileCaster = Caster(projectileStore);
+        var projectile = projectileStore.CreateEntity(
+            new EffectSource { caster = projectileCaster },
+            new EffectTargetInfo { targetX = 1000f, targetY = 0f },
+            new Position(0f, 0f, 0f),
+            new ProjectileData
+            {
+                trajectoryType = ProjectileTrajectoryType.Linear,
+                speed = 100f,
+                maxDistance = 150f,
+                arrivalThreshold = 30f
+            },
+            new ProjectileRuntimeState { phase = ProjectileLifecyclePhase.PendingStart },
+            new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        projectile.AddTag<EffectPendingTag>();
+        var expiryFired = 0;
+        var expiryAction = TriggerActionRegistry.Register((_, _) => expiryFired++);
+        TriggerHelper.Register(projectileStore, b => b.OnEvent<ProjectileExpiredEvent>()
+            .Then(new TriggerAction { actionId = expiryAction }));
+        var projectileRoot = new SystemRoot(projectileStore);
+        projectileRoot.Add(new ProjectileSystem());
+        projectileRoot.Add(new ProjectileLifecycleApplySystem());
+        projectileRoot.Add(new TriggerSystem());
+        projectileRoot.Update(new UpdateTick(1f, 1f));
+        projectileRoot.Update(new UpdateTick(1f, 2f));
+        var expiredEvents = projectileStore.Query<ProjectileExpiredEvent>();
+        Check.That(expiredEvents.Count == 1
+            && expiredEvents.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "projectile expiry inherits projectile chain depth");
+        Check.That(expiryFired == 0, "projectile expiry above MaxDepth does not fire trigger rules");
+
+        // 地面区域周期伤害：效果 -> 区域 -> DamageRequest -> DamageEvent 全程继承链深
+        var areaStore = new EntityStore();
+        var areaCaster = Caster(areaStore);
+        var areaTarget = areaStore.CreateEntity(
+            new Position(1000f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        AttributeHelper.GetOrCreateAttr(areaTarget, AttributeHelper.Health, 100f);
+        var areaEffect = areaStore.CreateEntity(
+            new GroundAreaCreateData
+            {
+                radius = 200f,
+                duration = 5f,
+                periodicDamage = new GroundAreaPeriodicDamageData
+                {
+                    enabled = true,
+                    fallbackDamage = 5f,
+                    tickInterval = 0.05f,
+                    damageType = DamageType.Physical,
+                    damageSrc = DamageSrc.Skill,
+                    filter = TargetFilter.None
+                }
+            },
+            new EffectSource { caster = areaCaster },
+            new EffectTargetInfo { targetX = 1000f, targetY = 0f },
+            new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        areaEffect.AddTag<EffectPendingTag>();
+        var damageFired = 0;
+        var damageAction = TriggerActionRegistry.Register((_, _) => damageFired++);
+        TriggerHelper.Register(areaStore, b => b.OnEvent<DamageEvent>()
+            .Then(new TriggerAction { actionId = damageAction }));
+        var areaRoot = new SystemRoot(areaStore);
+        areaRoot.Add(new SpatialGridSystem());
+        areaRoot.Add(new GroundAreaCreateSystem());
+        areaRoot.Add(new GroundAreaPeriodicDamageSystem());
+        areaRoot.Add(new DamageResolveSystem());
+        areaRoot.Add(new TriggerSystem());
+        areaRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var damageEvents = areaStore.Query<DamageEvent>();
+        Check.That(damageEvents.Count >= 1 && damageEvents.Entities.All(e =>
+                e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            $"ground area periodic damage inherits area chain depth (events={damageEvents.Count})");
+        Check.That(damageFired == 0, "ground area periodic damage above MaxDepth does not fire trigger rules");
+
+        // 地面区域反应：原区域深度 0，由深度 17 的请求触发替换；
+        // 旧光环成员移除/离场事件、替换后的区域与后续周期伤害都必须继承请求链深。
+        var reactionStore = new EntityStore();
+        var reactionCaster = Caster(reactionStore);
+        var reactionTarget = reactionStore.CreateEntity(
+            new Position(1000f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        AttributeHelper.GetOrCreateAttr(reactionTarget, AttributeHelper.Health, 100f);
+        var reactionArea = reactionStore.CreateEntity(
+            new GroundAreaData { tags = GroundAreaTag.Oil, radius = 200f },
+            new GroundAreaSource { caster = reactionCaster },
+            Duration.Create(5f),
+            new Position(1000f, 0f, 0f),
+            new AuraAnchor { owner = reactionCaster, followOwner = false },
+            new AuraShape { radius = 200f },
+            new AuraFilter { filter = TargetFilter.Alive },
+            new AuraPayload
+            {
+                caster = reactionCaster,
+                buffId = "event-reaction-aura",
+                attrTypeId = AttributeHelper.Health,
+                modifyType = ModifyType.Flat,
+                value = EffectValueSpec.Constant(3f),
+                duration = EffectValueSpec.Constant(0f)
+            },
+            new AuraPolicy { updateInterval = 0.05f, emitMembershipEvents = true },
+            new GroundAreaReactionData
+            {
+                enabled = true,
+                triggerTag = GroundAreaTag.Fire,
+                resultTags = GroundAreaTag.Burning,
+                resultDuration = EffectValueSpec.Constant(2f),
+                fallbackDuration = 2f,
+                resultPeriodicDamage = new GroundAreaPeriodicDamageData
+                {
+                    enabled = true,
+                    fallbackDamage = 5f,
+                    tickInterval = 0.05f,
+                    damageType = DamageType.Physical,
+                    damageSrc = DamageSrc.Skill,
+                    filter = TargetFilter.Alive
+                }
+            });
+        var reactionFired = 0;
+        var reactionAction = TriggerActionRegistry.Register((_, _) => reactionFired++);
+        TriggerHelper.Register(reactionStore, b => b.OnEvent<DamageEvent>()
+            .Then(new TriggerAction { actionId = reactionAction }));
+        var reactionRoot = new SystemRoot(reactionStore);
+        reactionRoot.Add(new SpatialGridSystem());
+        reactionRoot.Add(new GroundAreaReactionSystem());
+        reactionRoot.Add(new GroundAreaPeriodicDamageSystem());
+        reactionRoot.Add(new DamageResolveSystem());
+        reactionRoot.Add(new TriggerSystem());
+        // 先建立空间索引与旧区域光环成员，确认旧 Buff 初始无触发链深
+        reactionRoot.Update(new UpdateTick(0.05f, 0.05f));
+        AuraBinder.Update(reactionArea);
+        var auraBuff = BuffHelper.FindBuffByIdOnUnit(reactionTarget, "event-reaction-aura");
+        Check.That(!auraBuff.IsNull && !auraBuff.HasComponent<TriggerChain>(),
+            "fixture reaction area aura buff starts without chain depth");
+
+        reactionStore.CreateEntity(new GroundAreaReactionRequest
+        {
+            source = reactionCaster,
+            groundArea = reactionArea,
+            incomingTag = GroundAreaTag.Fire
+        }, new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        reactionRoot.Update(new UpdateTick(0.05f, 0.10f));
+
+        var reactionAreas = reactionStore.Query<GroundAreaData>();
+        var burning = default(Entity);
+        reactionAreas.ForEachEntity((ref GroundAreaData _, Entity entity) => burning = entity);
+        Check.That(reactionAreas.Count == 1
+            && burning.TryGetComponent<GroundAreaData>(out var burningData)
+            && burningData.tags == GroundAreaTag.Burning
+            && burning.TryGetComponent<TriggerChain>(out var reactionChain)
+            && reactionChain.depth == TriggerChainRules.MaxDepth + 1,
+            "ground area reaction replaces old area and inherits request chain depth");
+        var reactionRemoved = reactionStore.Query<BuffRemovedEvent>();
+        Check.That(reactionRemoved.Entities.Any(e => e.GetComponent<BuffRemovedEvent>() is
+                { reason: BuffRemoveReason.Removed, buffId: "event-reaction-aura" }
+            && e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            "reaction release emits buff removed event with request chain depth");
+        var reactionExited = reactionStore.Query<AuraExitedEvent>();
+        Check.That(reactionExited.Count == 1
+            && reactionExited.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "reaction release emits aura exited event with request chain depth");
+        var reactionDamages = reactionStore.Query<DamageEvent>();
+        Check.That(reactionDamages.Count >= 1 && reactionDamages.Entities.All(e =>
+                e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            $"reaction replacement area periodic damage inherits chain depth (events={reactionDamages.Count})");
+        Check.That(reactionFired == 0, "reaction replacement damage above MaxDepth does not fire trigger rules");
+
+        // 反应释放保留的限时旧光环 Buff：后续自然到期也必须继承请求链深
+        var delayedStore = new EntityStore();
+        var delayedCaster = Caster(delayedStore);
+        var delayedTarget = delayedStore.CreateEntity(
+            new Position(1000f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var delayedArea = delayedStore.CreateEntity(
+            new GroundAreaData { tags = GroundAreaTag.Oil, radius = 200f },
+            new GroundAreaSource { caster = delayedCaster },
+            Duration.Create(5f),
+            new Position(1000f, 0f, 0f),
+            new AuraAnchor { owner = delayedCaster, followOwner = false },
+            new AuraShape { radius = 200f },
+            new AuraFilter { filter = TargetFilter.Alive },
+            new AuraPayload
+            {
+                caster = delayedCaster,
+                buffId = "event-reaction-delayed-aura",
+                attrTypeId = AttributeHelper.Health,
+                modifyType = ModifyType.Flat,
+                value = EffectValueSpec.Constant(2f),
+                duration = EffectValueSpec.Constant(0.1f)
+            },
+            new AuraPolicy { updateInterval = 0.05f, emitMembershipEvents = true },
+            new GroundAreaReactionData
+            {
+                enabled = true,
+                triggerTag = GroundAreaTag.Fire,
+                resultTags = GroundAreaTag.Burning,
+                resultDuration = EffectValueSpec.Constant(2f),
+                fallbackDuration = 2f
+            });
+        var delayedRoot = new SystemRoot(delayedStore);
+        delayedRoot.Add(new SpatialGridSystem());
+        delayedRoot.Add(new DurationSystem());
+        delayedRoot.Add(new BuffDurationSystem());
+        delayedRoot.Add(new BuffExpireSystem());
+        delayedRoot.Add(new GroundAreaReactionSystem());
+        delayedRoot.Update(new UpdateTick(0.01f, 0.01f));
+        AuraBinder.Update(delayedArea);
+        var delayedBuff = BuffHelper.FindBuffByIdOnUnit(delayedTarget, "event-reaction-delayed-aura");
+        Check.That(!delayedBuff.IsNull && !delayedBuff.HasComponent<TriggerChain>(),
+            "delayed reaction aura buff starts without chain depth");
+        delayedStore.CreateEntity(new GroundAreaReactionRequest
+        {
+            source = delayedCaster,
+            groundArea = delayedArea,
+            incomingTag = GroundAreaTag.Fire
+        }, new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        delayedRoot.Update(new UpdateTick(0.05f, 0.06f));
+        Check.That(!delayedBuff.IsNull
+            && delayedBuff.TryGetComponent<TriggerChain>(out var delayedChain)
+            && delayedChain.depth == TriggerChainRules.MaxDepth + 1,
+            "reaction release stamps chain depth onto retained timed aura buff");
+        for (var i = 0; i < 4; i++)
+            delayedRoot.Update(new UpdateTick(0.05f, 0.11f + i * 0.05f));
+        Check.That(delayedStore.Query<BuffRemovedEvent>().Entities.Any(e =>
+                e.GetComponent<BuffRemovedEvent>() is
+                    { reason: BuffRemoveReason.Expired, buffId: "event-reaction-delayed-aura" }
+                && e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            "delayed reaction aura expiry inherits request chain depth");
+
+        // 致死伤害：DamageRequest 链深透传到 UnitDiedEvent 与 OnDeath 被动门禁
+        var deathStore = new EntityStore();
+        var killer = Caster(deathStore);
+        var victim = deathStore.CreateEntity(
+            new Position(0f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        AttributeHelper.GetOrCreateAttr(victim, AttributeHelper.Health, 5f);
+        var deathAbility = deathStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-chain-death")
+            .OnDeath(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(deathAbility, 1);
+        deathAbility.AddComponent(new AbilityOwner(victim));
+        deathStore.CreateEntity(new DamageRequest
+        {
+            source = killer,
+            target = victim,
+            damage = new DamageBase
+            {
+                damage = 1000f,
+                damageType = DamageType.Physical,
+                damageSrc = DamageSrc.Skill,
+                source = killer,
+                target = victim
+            }
+        }, new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        var deathRoot = new SystemRoot(deathStore);
+        deathRoot.Add(new DamageResolveSystem());
+        deathRoot.Add(new AbilityPassiveDeathSystem());
+        deathRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var died = deathStore.Query<UnitDiedEvent>();
+        Check.That(died.Count == 1
+            && died.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "lethal damage carries request chain depth into UnitDiedEvent");
+        Check.That(deathStore.Query<HealEffectData>().Count == 0,
+            "lethal damage above MaxDepth does not trigger OnDeath passive");
+    }
+
+    /// <summary>核心事件：DoT 周期伤害与吸血/反射派生请求继承链深并受 MaxDepth 限制。</summary>
+    private static void CoreEventChainDepthTickPostProcess()
+    {
+        // DoT：Buff 实体的链深透传到周期 DamageRequest 与 DamageEvent
+        var dotStore = new EntityStore();
+        var dotSource = Caster(dotStore);
+        var dotTarget = dotStore.CreateEntity(
+            new Position(10f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        AttributeHelper.GetOrCreateAttr(dotTarget, AttributeHelper.Health, 100f);
+        BuffHelper.ApplyBuff(dotStore, dotTarget, dotSource, new BuffSpec(
+            buffId: "event-dot-depth", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 0f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0.05f,
+            tickActionId: "DealDamage", tags: BuffTag.Debuff, tickValue: 1f, kind: BuffKind.Tick),
+            TriggerChainRules.MaxDepth + 1);
+        var dotFired = 0;
+        var dotAction = TriggerActionRegistry.Register((_, _) => dotFired++);
+        TriggerHelper.Register(dotStore, b => b.OnEvent<DamageEvent>()
+            .Then(new TriggerAction { actionId = dotAction }));
+        var dotRoot = new SystemRoot(dotStore);
+        dotRoot.Add(new DurationSystem());
+        dotRoot.Add(new BuffTickSystem());
+        dotRoot.Add(new DamageResolveSystem());
+        dotRoot.Add(new TriggerSystem());
+        dotRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var dotDamage = dotStore.Query<DamageEvent>();
+        Check.That(dotDamage.Count == 1
+            && dotDamage.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "dot tick damage inherits buff chain depth");
+        Check.That(dotFired == 0, "dot tick damage above MaxDepth does not fire trigger rules");
+
+        // 被动边界：事件深度 16 仍展开深度 17 效果；深度 17 不再展开
+        var passiveStore = new EntityStore();
+        var passiveTarget = Caster(passiveStore);
+        var passiveSource = Caster(passiveStore, x: 10f);
+        AttributeHelper.GetOrCreateAttr(passiveTarget, AttributeHelper.Health, 100f);
+        var passiveAbility = passiveStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-passive-boundary")
+            .OnOwnerDamaged(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(passiveAbility, 1);
+        passiveAbility.AddComponent(new AbilityOwner(passiveTarget));
+        var passiveRoot = new SystemRoot(passiveStore);
+        passiveRoot.Add(new AbilityPassiveTriggerSystem());
+        passiveStore.CreateEntity(new DamageEvent { source = passiveSource, target = passiveTarget },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = passiveSource,
+                target = passiveTarget,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        passiveRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var passiveEffects = passiveStore.Query<HealEffectData>();
+        Check.That(passiveEffects.Count == 1
+            && passiveEffects.Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "passive at MaxDepth event still creates MaxDepth+1 effect");
+        var consumedEvents = new List<Entity>();
+        passiveStore.Query<DamageEvent>().ForEachEntity((ref DamageEvent _, Entity entity) => consumedEvents.Add(entity));
+        foreach (var entity in consumedEvents) entity.DeleteEntity();
+        passiveStore.CreateEntity(new DamageEvent { source = passiveSource, target = passiveTarget },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = passiveSource,
+                target = passiveTarget,
+                chainDepth = TriggerChainRules.MaxDepth + 1
+            });
+        passiveRoot.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(passiveStore.Query<HealEffectData>().Count == 1,
+            "passive above MaxDepth event does not create effect");
+
+        // 吸血/反射：派生 HealRequest、DamageRequest 与反射致死事件继承链深
+        var postStore = new EntityStore();
+        var attacker = Caster(postStore);
+        var defender = Caster(postStore, x: 10f);
+        AttributeHelper.GetOrCreateAttr(attacker, AttributeHelper.Health, 50f);
+        AttributeHelper.GetOrCreateAttr(attacker, AttributeHelper.Lifesteal, 0.5f);
+        AttributeHelper.GetOrCreateAttr(defender, AttributeHelper.Health, 1000f);
+        AttributeHelper.GetOrCreateAttr(defender, AttributeHelper.DamageReflect, 1f);
+        postStore.CreateEntity(new DamageRequest
+        {
+            source = attacker,
+            target = defender,
+            damage = new DamageBase
+            {
+                damage = 100f,
+                damageType = DamageType.Physical,
+                damageSrc = DamageSrc.Skill,
+                source = attacker,
+                target = defender
+            }
+        }, new TriggerChain { depth = TriggerChainRules.MaxDepth + 1 });
+        var postRoot = new SystemRoot(postStore);
+        postRoot.Add(new DamageResolveSystem());
+        postRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var healRequests = postStore.Query<HealRequest>();
+        var reflectRequests = postStore.Query<DamageRequest>();
+        Check.That(healRequests.Count == 1
+            && healRequests.Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "lifesteal heal request inherits damage chain depth");
+        Check.That(reflectRequests.Count == 1
+            && reflectRequests.Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "reflect damage request inherits damage chain depth");
+        postRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var reflectDeaths = postStore.Query<UnitDiedEvent>();
+        Check.That(reflectDeaths.Count == 1
+            && reflectDeaths.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "reflected lethal damage carries chain depth into UnitDiedEvent");
+    }
+
+    /// <summary>核心事件：触发打断/替换施法与生命消耗致死的链深继承。</summary>
+    private static void CoreEventChainDepthInterruptCost()
+    {
+        var store = new EntityStore();
+        var unit = Caster(store);
+        var ability = store.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-depth")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .OnInterrupted(e => e.Damage(AbilityValue.Constant(1f)))
+            .BuildTo(ability, 1);
+        var secondAbility = store.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-depth-second")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(secondAbility, 1);
+
+        var interruptedFired = 0;
+        var listenerAction = TriggerActionRegistry.Register((_, _) => interruptedFired++);
+        TriggerHelper.Register(store, b => b.OnEvent<CastInterruptedEvent>()
+            .Then(new TriggerAction { actionId = listenerAction }));
+        TriggerHelper.Register(store, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.InterruptCast()));
+        var root = new SystemRoot(store);
+        root.Add(new CastRequestSystem());
+        root.Add(new CastingSystem());
+        root.Add(new TriggerSystem());
+
+        unit.AddComponent(new CastRequest { ability = ability, targetUnit = unit, targetX = 0f, targetY = 0f });
+        root.Update(new UpdateTick(0.05f, 0.05f));
+        Check.That(unit.TryGetComponent<CastState>(out var interruptedCast) && interruptedCast.chainDepth == 0,
+            "fixture starts depth-0 cast before trigger interrupt");
+        // 深度 16 的事件执行 InterruptCast，打断深度 0 的前摇
+        store.CreateEntity(new DamageEvent { source = unit, target = unit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = unit,
+                target = unit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        root.Update(new UpdateTick(0.05f, 0.10f));
+        root.Update(new UpdateTick(0.05f, 0.15f));
+        var interrupted = store.Query<CastInterruptedEvent>();
+        Check.That(interrupted.Count == 1
+            && interrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "trigger interrupt inherits next chain depth");
+        var interruptedEffects = store.Query<DamageEffectData>();
+        Check.That(interruptedEffects.Count == 1
+            && interruptedEffects.Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "trigger interrupt on-interrupted effect inherits chain depth");
+        Check.That(interruptedFired == 0,
+            "interrupt listener above MaxDepth does not fire");
+
+        // 新施法请求以深度 17 替换深度 0 施法：旧施法打断事件同样继承新请求链深
+        unit.AddComponent(new CastRequest { ability = ability, targetUnit = unit, targetX = 0f, targetY = 0f });
+        root.Update(new UpdateTick(0.05f, 0.20f));
+        unit.AddComponent(new CastRequest
+        {
+            ability = secondAbility,
+            targetUnit = unit,
+            targetX = 0f,
+            targetY = 0f,
+            chainDepth = TriggerChainRules.MaxDepth + 1
+        });
+        root.Update(new UpdateTick(0.05f, 0.25f));
+        interrupted = store.Query<CastInterruptedEvent>();
+        Check.That(interrupted.Count == 2 && interrupted.Entities.All(e =>
+                e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            "cast replacement inherits new request chain depth into interrupted event");
+        Check.That(interruptedFired == 0,
+            "replacement interrupt listener above MaxDepth does not fire");
+
+        // 生命消耗耗尽施法者生命：UnitDiedEvent 继承施法链深，OnDeath 被动不展开
+        var costStore = new EntityStore();
+        var costCaster = Caster(costStore);
+        AttributeHelper.GetOrCreateAttr(costCaster, AttributeHelper.Health, 10f);
+        var costAbility = costStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-cost-depth")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(0f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(costAbility, 1);
+        costAbility.AddComponent(new HealthCost { value = 10f });
+        var deathAbility = costStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-cost-death")
+            .OnDeath(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(deathAbility, 1);
+        deathAbility.AddComponent(new AbilityOwner(costCaster));
+        var costRoot = new SystemRoot(costStore);
+        costRoot.Add(new CastRequestSystem());
+        costRoot.Add(new CastingSystem());
+        costRoot.Add(new AbilityPassiveDeathSystem());
+        costCaster.AddComponent(new CastRequest
+        {
+            ability = costAbility,
+            targetUnit = costCaster,
+            targetX = 0f,
+            targetY = 0f,
+            chainDepth = TriggerChainRules.MaxDepth + 1
+        });
+        costRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var costDied = costStore.Query<UnitDiedEvent>();
+        Check.That(costDied.Count == 1
+            && costDied.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "health cost lethal death inherits cast chain depth");
+        Check.That(costStore.Query<HealEffectData>().Count == 0,
+            "health cost lethal death above MaxDepth does not trigger OnDeath passive");
+        Check.That(!costCaster.HasComponent<PendingCastInterrupt>(),
+            "normal cast finish clears pending interrupt depth left by lethal cost");
+
+        // 眩晕 Buff 打断前摇：继承眩晕 Buff 链深
+        var stunStore = new EntityStore();
+        var stunUnit = Caster(stunStore);
+        var stunAbility = stunStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-stun")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .OnInterrupted(e => e.Damage(AbilityValue.Constant(1f)))
+            .BuildTo(stunAbility, 1);
+        var stunRoot = new SystemRoot(stunStore);
+        stunRoot.Add(new AttrCalculationSystem());
+        stunRoot.Add(new CastRequestSystem());
+        stunRoot.Add(new CastingSystem());
+        stunUnit.AddComponent(new CastRequest { ability = stunAbility, targetUnit = stunUnit, targetX = 0f, targetY = 0f });
+        stunRoot.Update(new UpdateTick(0.05f, 0.05f));
+        BuffHelper.ApplyBuff(stunStore, stunUnit, stunUnit, new BuffSpec(
+            buffId: "event-stun-depth", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        stunRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var stunInterrupted = stunStore.Query<CastInterruptedEvent>();
+        Check.That(stunInterrupted.Count == 1
+            && stunInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1
+            && stunStore.Query<DamageEffectData>().Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "control stun interruption inherits stun buff chain depth");
+
+        // Kill 击杀施法目标导致目标丢失：继承目标死亡链深
+        var targetKillStore = new EntityStore();
+        var targetKiller = Caster(targetKillStore);
+        var targetVictim = targetKillStore.CreateEntity(
+            new Position(10f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var targetCastAbility = targetKillStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-target-death")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(targetCastAbility, 1);
+        var targetRoot = new SystemRoot(targetKillStore);
+        targetRoot.Add(new CastRequestSystem());
+        targetRoot.Add(new CastingSystem());
+        targetRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(targetKillStore, b => b.OnEvent<DamageEvent>().Then(TriggerActions.Kill()));
+        targetKiller.AddComponent(new CastRequest
+        {
+            ability = targetCastAbility,
+            targetUnit = targetVictim,
+            targetX = 10f,
+            targetY = 0f
+        });
+        targetRoot.Update(new UpdateTick(0.05f, 0.05f));
+        targetKillStore.CreateEntity(new DamageEvent { source = targetKiller, target = targetVictim },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = targetKiller,
+                target = targetVictim,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        targetRoot.Update(new UpdateTick(0.05f, 0.10f));
+        for (var i = 0; i < 25; i++)
+            targetRoot.Update(new UpdateTick(0.05f, 0.15f + i * 0.05f));
+        var targetInterrupted = targetKillStore.Query<CastInterruptedEvent>();
+        Check.That(targetInterrupted.Count == 1
+            && targetInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "target death interruption inherits target death chain depth");
+
+        // 物品消耗销毁：卸下事件继承消耗扣除链深
+        var itemStore = new EntityStore();
+        var itemUnit = itemStore.CreateEntity(new ItemSlotContainer { maxSlots = 1, currentCount = 1 });
+        var potion = itemStore.CreateEntity(new ItemBase
+        {
+            templateName = "event-potion",
+            name = "event-potion",
+            stackCount = 1,
+            maxStack = 1
+        });
+        potion.AddComponent(new ItemOwner(itemUnit));
+        potion.AddComponent(new ItemSlotIndex { index = 0 });
+        potion.AddTag<ItemInventoryTag>();
+        var itemCostAbility = itemStore.CreateEntity(new ItemCost { templateName = "event-potion", count = 1 });
+        var itemRoot = new SystemRoot(itemStore);
+        itemRoot.Add(new ItemDestroyRequestSystem());
+        AbilityCostHelper.ApplyCost(itemUnit, itemCostAbility, TriggerChainRules.MaxDepth + 1);
+        itemRoot.Update(new UpdateTick(0f, 0f));
+        var itemUnequipped = itemStore.Query<ItemUnequippedEvent>();
+        Check.That(itemUnequipped.Count == 1
+            && itemUnequipped.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "item cost destroy inherits cast chain depth into unequipped event");
+
+        // OnUnequip 被动继承链深并受 MaxDepth 门禁
+        var equipStore = new EntityStore();
+        var equipUnit = equipStore.CreateEntity(new ItemSlotContainer { maxSlots = 1, currentCount = 1 });
+        var equipAbility = equipStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-unequip-passive")
+            .OnUnequip(e => e.Heal(EffectValueSpec.Constant(1f)))
+            .BuildTo(equipAbility, 1);
+        equipAbility.AddComponent(new AbilityOwner(equipUnit));
+        var normalItem = equipStore.CreateEntity(new ItemBase
+        {
+            templateName = "event-normal-item",
+            name = "event-normal-item",
+            stackCount = 1,
+            maxStack = 1
+        });
+        normalItem.AddComponent(new ItemOwner(equipUnit));
+        normalItem.AddComponent(new ItemSlotIndex { index = 0 });
+        normalItem.AddTag<ItemInventoryTag>();
+        var normalRoot = new SystemRoot(equipStore);
+        normalRoot.Add(new ItemDestroyRequestSystem());
+        ItemHelper.RequestDestroy(normalItem);
+        normalRoot.Update(new UpdateTick(0f, 0f));
+        Check.That(equipStore.Query<HealEffectData>().Count == 1,
+            "normal item destroy triggers OnUnequip passive");
+
+        var deepItem = equipStore.CreateEntity(new ItemBase
+        {
+            templateName = "event-deep-item",
+            name = "event-deep-item",
+            stackCount = 1,
+            maxStack = 1
+        });
+        deepItem.AddComponent(new ItemOwner(equipUnit));
+        deepItem.AddComponent(new ItemSlotIndex { index = 0 });
+        deepItem.AddTag<ItemInventoryTag>();
+        equipUnit.AddComponent(new ItemSlotContainer { maxSlots = 1, currentCount = 1 });
+        ItemHelper.RequestDestroy(deepItem, TriggerChainRules.MaxDepth + 1);
+        normalRoot.Update(new UpdateTick(0f, 0f));
+        Check.That(equipStore.Query<HealEffectData>().Count == 1,
+            "deep item destroy above MaxDepth does not trigger OnUnequip passive");
+
+        // 同帧多次触发打断：较浅链深不能覆盖较深链深
+        var burstStore = new EntityStore();
+        var burstUnit = Caster(burstStore);
+        var burstAbility = burstStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-burst")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .OnInterrupted(e => e.Damage(AbilityValue.Constant(1f)))
+            .BuildTo(burstAbility, 1);
+        var burstFired = 0;
+        var burstAction = TriggerActionRegistry.Register((_, _) => burstFired++);
+        TriggerHelper.Register(burstStore, b => b.OnEvent<CastInterruptedEvent>()
+            .Then(new TriggerAction { actionId = burstAction }));
+        TriggerHelper.Register(burstStore, b => b.OnEvent<DamageEvent>()
+            .Then(TriggerActions.InterruptCast()));
+        var burstRoot = new SystemRoot(burstStore);
+        burstRoot.Add(new CastRequestSystem());
+        burstRoot.Add(new CastingSystem());
+        burstRoot.Add(new TriggerSystem());
+        burstUnit.AddComponent(new CastRequest { ability = burstAbility, targetUnit = burstUnit, targetX = 0f, targetY = 0f });
+        burstRoot.Update(new UpdateTick(0.05f, 0.05f));
+        // 同一帧依次执行深度 16 与深度 0 的打断事件
+        burstStore.CreateEntity(new DamageEvent { source = burstUnit, target = burstUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = burstUnit,
+                target = burstUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        burstStore.CreateEntity(new DamageEvent { source = burstUnit, target = burstUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = burstUnit,
+                target = burstUnit,
+                chainDepth = 0
+            });
+        burstRoot.Update(new UpdateTick(0.05f, 0.10f));
+        burstRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var burstInterrupted = burstStore.Query<CastInterruptedEvent>();
+        Check.That(burstInterrupted.Count == 1
+            && burstInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "multiple trigger interrupts in same frame keep the deepest chain depth");
+        Check.That(burstStore.Query<DamageEffectData>().Count == 1
+            && burstStore.Query<DamageEffectData>().Entities.First().GetComponent<TriggerChain>().depth == TriggerChainRules.MaxDepth + 1,
+            "merged trigger interrupt on-interrupted effect carries deepest depth");
+        Check.That(burstFired == 0, "merged trigger interrupt above MaxDepth does not fire listener");
+
+        // 技能删除分支消费挂起打断链深
+        var removeStore = new EntityStore();
+        var removeUnit = Caster(removeStore);
+        var removeAbility = removeStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-remove")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(removeAbility, 1);
+        var removeRoot = new SystemRoot(removeStore);
+        removeRoot.Add(new CastRequestSystem());
+        removeRoot.Add(new CastingSystem());
+        removeUnit.AddComponent(new CastRequest { ability = removeAbility, targetUnit = removeUnit, targetX = 0f, targetY = 0f });
+        removeRoot.Update(new UpdateTick(0.05f, 0.05f));
+        removeUnit.AddComponent(new CastInterruptDepth { chainDepth = TriggerChainRules.MaxDepth + 1 });
+        removeAbility.DeleteEntity();
+        removeRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var removeInterrupted = removeStore.Query<CastInterruptedEvent>();
+        Check.That(removeInterrupted.Count == 1
+            && removeInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1
+            && !removeUnit.HasComponent<CastInterruptDepth>(),
+            "deleted ability interrupt consumes pending interrupt depth");
+
+        // Kill 动作打断施法继承深度；Move 动作替换走位施法继承深度
+        var killStore = new EntityStore();
+        var killUnit = Caster(killStore);
+        AttributeHelper.GetOrCreateAttr(killUnit, AttributeHelper.Health, 10f);
+        var killAbility = killStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-kill")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(killAbility, 1);
+        var killRoot = new SystemRoot(killStore);
+        killRoot.Add(new CastRequestSystem());
+        killRoot.Add(new CastingSystem());
+        killRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(killStore, b => b.OnEvent<DamageEvent>().Then(TriggerActions.Kill()));
+        killUnit.AddComponent(new CastRequest { ability = killAbility, targetUnit = killUnit, targetX = 0f, targetY = 0f });
+        killRoot.Update(new UpdateTick(0.05f, 0.05f));
+        killStore.CreateEntity(new DamageEvent { source = killUnit, target = killUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = killUnit,
+                target = killUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        killRoot.Update(new UpdateTick(0.05f, 0.10f));
+        killRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var killInterrupted = killStore.Query<CastInterruptedEvent>();
+        Check.That(killInterrupted.Count == 1
+            && killInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "kill action interrupts cast with inherited chain depth");
+
+        var moveStore = new EntityStore();
+        var moveUnit = Caster(moveStore);
+        var moveAbility = moveStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-move")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(moveAbility, 1);
+        var moveRoot = new SystemRoot(moveStore);
+        moveRoot.Add(new CastRequestSystem());
+        moveRoot.Add(new MoveToCastSystem());
+        moveRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(moveStore, b => b.OnEvent<DamageEvent>().Then(TriggerActions.Move(1000f, 0f)));
+        moveUnit.AddComponent(new CastRequest { ability = moveAbility, targetUnit = default, targetX = 1000f, targetY = 0f });
+        moveRoot.Update(new UpdateTick(0.05f, 0.05f));
+        Check.That(moveUnit.TryGetComponent<CastState>(out var moveCast) && moveCast.phase == CastPhase.MovingToCast,
+            "out-of-range cast enters moving phase");
+        moveStore.CreateEntity(new DamageEvent { source = moveUnit, target = moveUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = moveUnit,
+                target = moveUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        // 同帧较浅的 Move 不能覆盖较深移动链深
+        moveStore.CreateEntity(new DamageEvent { source = moveUnit, target = moveUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = moveUnit,
+                target = moveUnit,
+                chainDepth = 0
+            });
+        moveRoot.Update(new UpdateTick(0.05f, 0.10f));
+        moveRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var moveInterrupted = moveStore.Query<CastInterruptedEvent>();
+        Check.That(moveInterrupted.Count == 1
+            && moveInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "move action replacing moving cast inherits chain depth");
+        Check.That(!moveUnit.HasComponent<MoveChainDepth>(),
+            "move chain depth is consumed with the cast cancellation");
+
+        // companion 解绑走位施法：消费移动链深并清理组件
+        var companionStore = new EntityStore();
+        var companionUnit = companionStore.CreateEntity(
+            new Position(0f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive },
+            new ItemSlotContainer { maxSlots = 1 });
+        var companionItem = companionStore.CreateEntity();
+        ItemSpecBuilder.Create("event-companion-item")
+            .Name("Event Companion Item")
+            .Stack(1, 1)
+            .Usable(consumable: false)
+            .UseAbility(a => a
+                .Name("Event Companion Ability")
+                .TargetType(AbilityTargetType.None)
+                .CastPoint(1f)
+                .Backswing(0f)
+                .Channel(0f, 0f)
+                .BaseValue(AbilityHelper.ManaCost, 0f)
+                .BaseValue(AbilityHelper.CooldownDuration, 0f))
+            .BuildTo(companionItem);
+        var companionRoot = new SystemRoot(companionStore);
+        companionRoot.Add(new ItemAttachWorkflowSystem());
+        companionRoot.Add(new ItemDestroyRequestSystem());
+        ItemHelper.EquipToUnit(companionItem, companionUnit, 0);
+        companionRoot.Update(new UpdateTick(0.01f, 0.01f));
+        var companion = companionItem.GetComponent<ItemActiveAbility>().ability;
+        companionUnit.AddComponent(new CastState
+        {
+            phase = CastPhase.MovingToCast,
+            ability = companion,
+            timer = 0f,
+            effectCommitted = false
+        });
+        companionUnit.AddComponent(new MoveChainDepth { chainDepth = TriggerChainRules.MaxDepth + 1 });
+        ItemHelper.RequestDestroy(companionItem);
+        companionRoot.Update(new UpdateTick(0.01f, 0.02f));
+        var companionInterrupted = companionStore.Query<CastInterruptedEvent>();
+        Check.That(companionInterrupted.Count == 1
+            && companionInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1
+            && !companionUnit.HasComponent<MoveChainDepth>(),
+            "companion unbind consumes move chain depth into interrupted event");
+
+        // 目标尸体先被回收，长前摇打断仍保留深度
+        var corpseStore = new EntityStore();
+        var corpseCaster = Caster(corpseStore);
+        var corpseVictim = corpseStore.CreateEntity(
+            new Position(10f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var corpseAbility = corpseStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-corpse")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(corpseAbility, 1);
+        var corpseRoot = new SystemRoot(corpseStore);
+        corpseRoot.Add(new CastRequestSystem());
+        corpseRoot.Add(new CastingSystem());
+        corpseRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(corpseStore, b => b.OnEvent<DamageEvent>().Then(TriggerActions.Kill()));
+        corpseCaster.AddComponent(new CastRequest
+        {
+            ability = corpseAbility,
+            targetUnit = corpseVictim,
+            targetX = 10f,
+            targetY = 0f
+        });
+        corpseRoot.Update(new UpdateTick(0.05f, 0.05f));
+        corpseStore.CreateEntity(new DamageEvent { source = corpseCaster, target = corpseVictim },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = corpseCaster,
+                target = corpseVictim,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        corpseRoot.Update(new UpdateTick(0.05f, 0.10f));
+        corpseVictim.DeleteEntity();
+        for (var i = 0; i < 25; i++)
+            corpseRoot.Update(new UpdateTick(0.05f, 0.15f + i * 0.05f));
+        var corpseInterrupted = corpseStore.Query<CastInterruptedEvent>();
+        Check.That(corpseInterrupted.Count == 1
+            && corpseInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "corpse cleanup does not lose target death interrupt depth");
+
+        // 复活后深度 0 的再次死亡不能继承上次深度
+        var resurrectStore = new EntityStore();
+        var resurrectVictim = resurrectStore.CreateEntity(
+            new Position(10f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        UnitHelper.KillUnit(resurrectVictim, default, TriggerChainRules.MaxDepth + 1);
+        resurrectVictim.AddComponent(new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var resurrectCaster = Caster(resurrectStore);
+        var resurrectAbility = resurrectStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-resurrect")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(resurrectAbility, 1);
+        var resurrectRoot = new SystemRoot(resurrectStore);
+        resurrectRoot.Add(new CastRequestSystem());
+        resurrectRoot.Add(new CastingSystem());
+        resurrectCaster.AddComponent(new CastRequest
+        {
+            ability = resurrectAbility,
+            targetUnit = resurrectVictim,
+            targetX = 10f,
+            targetY = 0f
+        });
+        resurrectRoot.Update(new UpdateTick(0.05f, 0.05f));
+        UnitHelper.KillUnit(resurrectVictim, default, 0);
+        for (var i = 0; i < 25; i++)
+            resurrectRoot.Update(new UpdateTick(0.05f, 0.10f + i * 0.05f));
+        var resurrectInterrupted = resurrectStore.Query<CastInterruptedEvent>();
+        Check.That(resurrectInterrupted.Count == 1
+            && resurrectInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "resurrected unit's depth-0 death does not reuse previous death depth");
+
+        // 走位阶段被深度 17 眩晕打断：继承控制 Buff 链深
+        var moveStunStore = new EntityStore();
+        var moveStunUnit = Caster(moveStunStore);
+        var moveStunAbility = moveStunStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-move-stun")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(moveStunAbility, 1);
+        var moveStunRoot = new SystemRoot(moveStunStore);
+        moveStunRoot.Add(new AttrCalculationSystem());
+        moveStunRoot.Add(new CastRequestSystem());
+        moveStunRoot.Add(new MoveToCastSystem());
+        moveStunUnit.AddComponent(new CastRequest
+        {
+            ability = moveStunAbility,
+            targetUnit = default,
+            targetX = 1000f,
+            targetY = 0f
+        });
+        moveStunRoot.Update(new UpdateTick(0.05f, 0.05f));
+        BuffHelper.ApplyBuff(moveStunStore, moveStunUnit, moveStunUnit, new BuffSpec(
+            buffId: "event-move-stun", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        moveStunRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var moveStunInterrupted = moveStunStore.Query<CastInterruptedEvent>();
+        Check.That(moveStunInterrupted.Count == 1
+            && moveStunInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "moving cast stun interruption inherits stun buff chain depth");
+
+        // 替换 Move 抢先到达并产出不匹配 token：仍以移动链深取消
+        var moveArrivalStore = new EntityStore();
+        var moveArrivalUnit = Caster(moveArrivalStore);
+        var moveArrivalAbility = moveArrivalStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-move-arrival")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(moveArrivalAbility, 1);
+        var moveArrivalRoot = new SystemRoot(moveArrivalStore);
+        moveArrivalRoot.Add(new CastRequestSystem());
+        moveArrivalRoot.Add(new MoveSystem());
+        moveArrivalRoot.Add(new MoveToCastSystem());
+        moveArrivalRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(moveArrivalStore,
+            b => b.OnEvent<DamageEvent>().Then(TriggerActions.Move(0f, 0f)));
+        moveArrivalUnit.AddComponent(new CastRequest
+        {
+            ability = moveArrivalAbility,
+            targetUnit = default,
+            targetX = 1000f,
+            targetY = 0f
+        });
+        moveArrivalRoot.Update(new UpdateTick(0.05f, 0.05f));
+        moveArrivalStore.CreateEntity(new DamageEvent { source = moveArrivalUnit, target = moveArrivalUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = moveArrivalUnit,
+                target = moveArrivalUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        moveArrivalRoot.Update(new UpdateTick(0.05f, 0.10f));
+        moveArrivalRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var moveArrivalInterrupted = moveArrivalStore.Query<CastInterruptedEvent>();
+        Check.That(moveArrivalInterrupted.Count == 1
+            && moveArrivalInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1,
+            "replacement move arriving before cast cancellation keeps chain depth");
+
+        // 控制链深只归因实际触发打断的控制类型：缴械深度 17 + 眩晕深度 0 应为 0
+        var controlStore = new EntityStore();
+        var controlUnit = Caster(controlStore);
+        var controlAbility = controlStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-control-filter")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(controlAbility, 1);
+        var controlRoot = new SystemRoot(controlStore);
+        controlRoot.Add(new AttrCalculationSystem());
+        controlRoot.Add(new CastRequestSystem());
+        controlRoot.Add(new CastingSystem());
+        controlUnit.AddComponent(new CastRequest { ability = controlAbility, targetUnit = controlUnit, targetX = 0f, targetY = 0f });
+        controlRoot.Update(new UpdateTick(0.05f, 0.05f));
+        BuffHelper.ApplyBuff(controlStore, controlUnit, controlUnit, new BuffSpec(
+            buffId: "event-control-noattack", icon: null, attrTypeId: AttributeHelper.NoAttack,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control), TriggerChainRules.MaxDepth + 1);
+        BuffHelper.ApplyBuff(controlStore, controlUnit, controlUnit, new BuffSpec(
+            buffId: "event-control-stun", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        controlRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var controlInterrupted = controlStore.Query<CastInterruptedEvent>();
+        Check.That(controlInterrupted.Count == 1
+            && controlInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "disarm buff depth does not attribute to stun interruption");
+
+        // 同一次长前摇：目标 17 死亡 → 复活 → 0 死亡，只按最新死亡以深度 0 打断
+        var latestStore = new EntityStore();
+        var latestCaster = Caster(latestStore);
+        var latestVictim = latestStore.CreateEntity(
+            new Position(10f, 0f, 0f),
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var latestAbility = latestStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-latest-death")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(latestAbility, 1);
+        var latestRoot = new SystemRoot(latestStore);
+        latestRoot.Add(new CastRequestSystem());
+        latestRoot.Add(new CastingSystem());
+        latestCaster.AddComponent(new CastRequest
+        {
+            ability = latestAbility,
+            targetUnit = latestVictim,
+            targetX = 10f,
+            targetY = 0f
+        });
+        latestRoot.Update(new UpdateTick(0.05f, 0.05f));
+        UnitHelper.KillUnit(latestVictim, default, TriggerChainRules.MaxDepth + 1);
+        latestVictim.AddComponent(new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        UnitHelper.KillUnit(latestVictim, default, 0);
+        for (var i = 0; i < 25; i++)
+            latestRoot.Update(new UpdateTick(0.05f, 0.10f + i * 0.05f));
+        var latestInterrupted = latestStore.Query<CastInterruptedEvent>();
+        Check.That(latestInterrupted.Count == 1
+            && latestInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "long cast uses latest target death depth, not stale previous death");
+
+        // 击飞被免疫时其深度不归因到眩晕打断
+        var immuneStore = new EntityStore();
+        var immuneUnit = Caster(immuneStore);
+        var immuneAbility = immuneStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-immune-control")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(immuneAbility, 1);
+        var immuneRoot = new SystemRoot(immuneStore);
+        immuneRoot.Add(new AttrCalculationSystem());
+        immuneRoot.Add(new CastRequestSystem());
+        immuneRoot.Add(new CastingSystem());
+        immuneUnit.AddComponent(new CastRequest { ability = immuneAbility, targetUnit = immuneUnit, targetX = 0f, targetY = 0f });
+        immuneRoot.Update(new UpdateTick(0.05f, 0.05f));
+        AttributeHelper.GetOrCreateAttr(immuneUnit, AttributeHelper.CrackFlyImmunity, 1f);
+        BuffHelper.ApplyBuff(immuneStore, immuneUnit, immuneUnit, new BuffSpec(
+            buffId: "event-control-crackfly", icon: null, attrTypeId: AttributeHelper.CrackFly,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control), TriggerChainRules.MaxDepth + 1);
+        BuffHelper.ApplyBuff(immuneStore, immuneUnit, immuneUnit, new BuffSpec(
+            buffId: "event-control-stun-immune", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        immuneRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var immuneInterrupted = immuneStore.Query<CastInterruptedEvent>();
+        Check.That(immuneInterrupted.Count == 1
+            && immuneInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "immune suppressed control buff depth does not attribute to stun interruption");
+
+        // 普通前摇收到深度 17 Move 不应记录移动深度；后续无链眩晕打断为 0
+        var normalMoveStore = new EntityStore();
+        var normalMoveUnit = Caster(normalMoveStore);
+        var normalMoveAbility = normalMoveStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-normal-move")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(normalMoveAbility, 1);
+        var normalMoveRoot = new SystemRoot(normalMoveStore);
+        normalMoveRoot.Add(new AttrCalculationSystem());
+        normalMoveRoot.Add(new CastRequestSystem());
+        normalMoveRoot.Add(new CastingSystem());
+        normalMoveRoot.Add(new TriggerSystem());
+        TriggerHelper.Register(normalMoveStore,
+            b => b.OnEvent<DamageEvent>().Then(TriggerActions.Move(100f, 0f)));
+        normalMoveUnit.AddComponent(new CastRequest { ability = normalMoveAbility, targetUnit = normalMoveUnit, targetX = 0f, targetY = 0f });
+        normalMoveRoot.Update(new UpdateTick(0.05f, 0.05f));
+        normalMoveStore.CreateEntity(new DamageEvent { source = normalMoveUnit, target = normalMoveUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = normalMoveUnit,
+                target = normalMoveUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        normalMoveRoot.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(normalMoveStore.Query<CastInterruptedEvent>().Count == 0
+            && !normalMoveUnit.HasComponent<MoveChainDepth>(),
+            "move on normal cast does not record move chain depth or interrupt");
+        BuffHelper.ApplyBuff(normalMoveStore, normalMoveUnit, normalMoveUnit, new BuffSpec(
+            buffId: "event-normal-move-stun", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        normalMoveRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var normalMoveInterrupted = normalMoveStore.Query<CastInterruptedEvent>();
+        Check.That(normalMoveInterrupted.Count == 1
+            && normalMoveInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "unrelated depth-0 stun interruption after move reports depth 0");
+
+        // 提交点费用复查失败：清理挂起/移动深度组件
+        var failCostStore = new EntityStore();
+        var failCostUnit = Caster(failCostStore);
+        AttributeHelper.GetOrCreateAttr(failCostUnit, AttributeHelper.Mana, 10f);
+        var failCostAbility = failCostStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-cost-fail")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 5f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(0.5f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(failCostAbility, 1);
+        var failCostRoot = new SystemRoot(failCostStore);
+        failCostRoot.Add(new CastRequestSystem());
+        failCostRoot.Add(new CastingSystem());
+        failCostUnit.AddComponent(new CastRequest { ability = failCostAbility, targetUnit = failCostUnit, targetX = 0f, targetY = 0f });
+        failCostRoot.Update(new UpdateTick(0.05f, 0.05f));
+        AttributeHelper.ModifyCurrent(failCostUnit, AttributeHelper.Mana, -10f);
+        failCostUnit.AddComponent(new MoveChainDepth { chainDepth = TriggerChainRules.MaxDepth + 1 });
+        failCostUnit.AddComponent(new PendingCastInterrupt { chainDepth = 7 });
+        for (var i = 0; i < 12; i++)
+            failCostRoot.Update(new UpdateTick(0.05f, 0.10f + i * 0.05f));
+        Check.That(failCostStore.Query<CastInterruptedEvent>().Count == 1
+            && !failCostUnit.HasComponent<MoveChainDepth>()
+            && !failCostUnit.HasComponent<PendingCastInterrupt>(),
+            "cost recheck failure clears residual interrupt/move components");
+
+        // 已死亡目标的重复 Kill 不带入较浅/较深链深
+        var repeatKillStore = new EntityStore();
+        var repeatKillUnit = Caster(repeatKillStore);
+        AttributeHelper.GetOrCreateAttr(repeatKillUnit, AttributeHelper.Health, 10f);
+        var repeatKillAbility = repeatKillStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-repeat-kill")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(repeatKillAbility, 1);
+        var repeatKillRoot = new SystemRoot(repeatKillStore);
+        repeatKillRoot.Add(new CastRequestSystem());
+        // TriggerSystem 先于 CastingSystem 处理重复 Kill，验证其在施法收尾前被拒绝。
+        repeatKillRoot.Add(new TriggerSystem());
+        repeatKillRoot.Add(new CastingSystem());
+        TriggerHelper.Register(repeatKillStore,
+            b => b.OnEvent<DamageEvent>().Then(TriggerActions.Kill()));
+        repeatKillUnit.AddComponent(new CastRequest { ability = repeatKillAbility, targetUnit = repeatKillUnit, targetX = 0f, targetY = 0f });
+        repeatKillRoot.Update(new UpdateTick(0.05f, 0.05f));
+        UnitHelper.KillUnit(repeatKillUnit, default, 0);
+        repeatKillStore.CreateEntity(new DamageEvent { source = repeatKillUnit, target = repeatKillUnit },
+            new TriggerEventMarker
+            {
+                eventTypeId = EventTypeRegistry.Get<DamageEvent>(),
+                source = repeatKillUnit,
+                target = repeatKillUnit,
+                chainDepth = TriggerChainRules.MaxDepth
+            });
+        repeatKillRoot.Update(new UpdateTick(0.05f, 0.10f));
+        repeatKillRoot.Update(new UpdateTick(0.05f, 0.15f));
+        var repeatKillInterrupted = repeatKillStore.Query<CastInterruptedEvent>();
+        Check.That(repeatKillStore.Query<UnitDiedEvent>().Count == 1
+            && repeatKillInterrupted.Count == 1
+            && repeatKillInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "rejected kill on already dead unit does not rewrite interrupt depth");
+
+        // 同轮快照：A 先致死写入目标死亡深度 17，B 当轮提交或长前摇都不能用旧快照覆盖
+        static (Entity a, Entity b, Entity aAbility, Entity bAbility) SetupSameUpdateSnapshot(
+            EntityStore store, bool bLongCast)
+        {
+            var a = store.CreateEntity(
+                new Position(0f, 0f, 0f),
+                new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+            var b = store.CreateEntity(
+                new Position(10f, 0f, 0f),
+                new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+            AttributeHelper.GetOrCreateAttr(a, AttributeHelper.Health, 10f);
+            AttributeHelper.GetOrCreateAttr(b, AttributeHelper.Health, 10f);
+            var aAbility = store.CreateEntity();
+            AbilitySpecBuilder.Create("event-snapshot-a")
+                .TargetType(AbilityTargetType.Unit)
+                .BaseValue(AbilityHelper.Range, 10000f)
+                .BaseValue(AbilityHelper.ManaCost, 0f)
+                .BaseValue(AbilityHelper.CooldownDuration, 0f)
+                .CastPoint(0f)
+                .Backswing(0f)
+                .Channel(0f, 0f)
+                .BuildTo(aAbility, 1);
+            aAbility.AddComponent(new HealthCost { value = 10f });
+            var bAbility = store.CreateEntity();
+            AbilitySpecBuilder.Create("event-snapshot-b")
+                .TargetType(AbilityTargetType.Unit)
+                .BaseValue(AbilityHelper.Range, 10000f)
+                .BaseValue(AbilityHelper.ManaCost, 0f)
+                .BaseValue(AbilityHelper.CooldownDuration, 0f)
+                .CastPoint(bLongCast ? 1f : 0f)
+                .Backswing(0f)
+                .Channel(0f, 0f)
+                .BuildTo(bAbility, 1);
+            a.AddComponent(new CastRequest
+            {
+                ability = aAbility,
+                targetUnit = a,
+                targetX = 0f,
+                targetY = 0f,
+                chainDepth = TriggerChainRules.MaxDepth + 1
+            });
+            b.AddComponent(new CastRequest
+            {
+                ability = bAbility,
+                targetUnit = a,
+                targetX = 0f,
+                targetY = 0f
+            });
+            return (a, b, aAbility, bAbility);
+        }
+
+        var commitStore = new EntityStore();
+        var commitSetup = SetupSameUpdateSnapshot(commitStore, bLongCast: false);
+        var commitRoot = new SystemRoot(commitStore);
+        commitRoot.Add(new CastRequestSystem());
+        commitRoot.Add(new CastingSystem());
+        commitRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var commitInterrupted = commitStore.Query<CastInterruptedEvent>();
+        Check.That(commitInterrupted.Entities.Any(e =>
+                e.GetComponent<CastInterruptedEvent>().caster == commitSetup.b
+                && e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            "same-update snapshot commit keeps target death depth");
+
+        var longStore = new EntityStore();
+        var longSetup = SetupSameUpdateSnapshot(longStore, bLongCast: true);
+        var longRoot = new SystemRoot(longStore);
+        longRoot.Add(new CastRequestSystem());
+        longRoot.Add(new CastingSystem());
+        longRoot.Update(new UpdateTick(0.05f, 0.05f));
+        Check.That(longSetup.b.TryGetComponent<CastState>(out var longCast)
+            && longCast.targetDeathDepth == TriggerChainRules.MaxDepth + 1,
+            "same-update snapshot long cast keeps target death depth");
+        for (var i = 0; i < 25; i++)
+            longRoot.Update(new UpdateTick(0.05f, 0.10f + i * 0.05f));
+        var longInterrupted = longStore.Query<CastInterruptedEvent>();
+        Check.That(longInterrupted.Entities.Any(e =>
+                e.GetComponent<CastInterruptedEvent>().caster == longSetup.b
+                && e.GetComponent<TriggerEventMarker>().chainDepth == TriggerChainRules.MaxDepth + 1),
+            "same-update snapshot long cast interrupts with target death depth");
+
+        // PureTag/Tick 无属性贡献 Buff 不归因控制链深
+        var noModifyStore = new EntityStore();
+        var noModifyUnit = Caster(noModifyStore);
+        var noModifyAbility = noModifyStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-no-modify")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(noModifyAbility, 1);
+        var noModifyRoot = new SystemRoot(noModifyStore);
+        noModifyRoot.Add(new AttrCalculationSystem());
+        noModifyRoot.Add(new CastRequestSystem());
+        noModifyRoot.Add(new CastingSystem());
+        noModifyUnit.AddComponent(new CastRequest
+        {
+            ability = noModifyAbility,
+            targetUnit = noModifyUnit,
+            targetX = 0f,
+            targetY = 0f
+        });
+        noModifyRoot.Update(new UpdateTick(0.05f, 0.05f));
+        BuffHelper.ApplyBuff(noModifyStore, noModifyUnit, noModifyUnit, new BuffSpec(
+            buffId: "event-stun-real", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        BuffHelper.ApplyBuff(noModifyStore, noModifyUnit, noModifyUnit, new BuffSpec(
+            buffId: "event-stun-puretag", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 0f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0.5f,
+            tickActionId: "DealDamage", tags: BuffTag.Debuff, tickValue: 0f,
+            kind: BuffKind.PureTag), TriggerChainRules.MaxDepth + 1);
+        noModifyRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var noModifyInterrupted = noModifyStore.Query<CastInterruptedEvent>();
+        Check.That(noModifyInterrupted.Count == 1
+            && noModifyInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "no-modify pure-tag buff depth does not attribute to stun interruption");
+
+        // 被拒绝的短时 ReplaceIfLonger 不提升既有控制 Buff 链深
+        var rejectStore = new EntityStore();
+        var rejectUnit = Caster(rejectStore);
+        var rejectAbility = rejectStore.CreateEntity();
+        AbilitySpecBuilder.Create("event-interrupt-reject-refresh")
+            .TargetType(AbilityTargetType.Unit)
+            .BaseValue(AbilityHelper.Range, 10000f)
+            .BaseValue(AbilityHelper.ManaCost, 0f)
+            .BaseValue(AbilityHelper.CooldownDuration, 0f)
+            .CastPoint(1f)
+            .Backswing(0f)
+            .Channel(0f, 0f)
+            .BuildTo(rejectAbility, 1);
+        var rejectRoot = new SystemRoot(rejectStore);
+        rejectRoot.Add(new AttrCalculationSystem());
+        rejectRoot.Add(new CastRequestSystem());
+        rejectRoot.Add(new CastingSystem());
+        rejectUnit.AddComponent(new CastRequest
+        {
+            ability = rejectAbility,
+            targetUnit = rejectUnit,
+            targetX = 0f,
+            targetY = 0f
+        });
+        rejectRoot.Update(new UpdateTick(0.05f, 0.05f));
+        var originalStun = BuffHelper.ApplyBuff(rejectStore, rejectUnit, rejectUnit, new BuffSpec(
+            buffId: "event-stun-reject", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.ReplaceIfLonger, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        BuffHelper.ApplyBuff(rejectStore, rejectUnit, rejectUnit, new BuffSpec(
+            buffId: "event-stun-reject", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 1f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.ReplaceIfLonger, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        rejectRoot.Update(new UpdateTick(0.05f, 0.10f));
+        var rejectInterrupted = rejectStore.Query<CastInterruptedEvent>();
+        Check.That(!originalStun.IsNull
+            && TriggerChainRules.DepthOf(originalStun) == 0
+            && rejectInterrupted.Count == 1
+            && rejectInterrupted.Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "rejected shorter ReplaceIfLonger does not elevate existing control buff depth");
+
+        // 叠层已满的 AddStack / 永久 RefreshAndStack 与无贡献变化的 RefreshDuration 不提升链深
+        Entity BuildStackScenario(EntityStore store, EntityStore _, bool permanent, out Entity buff,
+            out SystemRoot root)
+        {
+            var caster = store.CreateEntity(
+                new Position(0f, 0f, 0f),
+                new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+            var ability = store.CreateEntity();
+            AbilitySpecBuilder.Create("event-interrupt-stack-full")
+                .TargetType(AbilityTargetType.Unit)
+                .BaseValue(AbilityHelper.Range, 10000f)
+                .BaseValue(AbilityHelper.ManaCost, 0f)
+                .BaseValue(AbilityHelper.CooldownDuration, 0f)
+                .CastPoint(1f)
+                .Backswing(0f)
+                .Channel(0f, 0f)
+                .BuildTo(ability, 1);
+            root = new SystemRoot(store);
+            root.Add(new AttrCalculationSystem());
+            root.Add(new CastRequestSystem());
+            root.Add(new CastingSystem());
+            caster.AddComponent(new CastRequest
+            {
+                ability = ability,
+                targetUnit = caster,
+                targetX = 0f,
+                targetY = 0f
+            });
+            root.Update(new UpdateTick(0.05f, 0.05f));
+            var refresh = permanent ? BuffRefreshBehavior.RefreshAndStack : BuffRefreshBehavior.AddStack;
+            // -1 才是框架的永久 Buff 语义。
+            var duration = permanent ? -1f : 5f;
+            buff = BuffHelper.ApplyBuff(store, caster, caster, new BuffSpec(
+                buffId: "event-stack-full", icon: null, attrTypeId: AttributeHelper.Stun,
+                modifyType: ModifyType.Flat, value: 1f, duration: duration, maxStacks: 2,
+                onDuplicate: refresh, tickInterval: 0f, tickActionId: null,
+                tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+            // 先用深度 0 叠满
+            BuffHelper.ApplyBuff(store, caster, caster, new BuffSpec(
+                buffId: "event-stack-full", icon: null, attrTypeId: AttributeHelper.Stun,
+                modifyType: ModifyType.Flat, value: 1f, duration: duration, maxStacks: 2,
+                onDuplicate: refresh, tickInterval: 0f, tickActionId: null,
+                tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+            return caster;
+        }
+
+        var timedStackStore = new EntityStore();
+        var timedStackUnit = BuildStackScenario(timedStackStore, timedStackStore, permanent: false,
+            out var timedStackBuff, out var timedStackRoot);
+        BuffHelper.ApplyBuff(timedStackStore, timedStackUnit, timedStackUnit, new BuffSpec(
+            buffId: "event-stack-full", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: 5f, maxStacks: 2,
+            onDuplicate: BuffRefreshBehavior.AddStack, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        timedStackRoot.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(!timedStackBuff.IsNull
+            && timedStackBuff.GetComponent<BuffStacks>().current == 2
+            && TriggerChainRules.DepthOf(timedStackBuff) == 0
+            && timedStackStore.Query<CastInterruptedEvent>().Count == 1
+            && timedStackStore.Query<CastInterruptedEvent>().Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "full timed AddStack does not elevate existing buff depth");
+
+        var permanentStackStore = new EntityStore();
+        var permanentStackUnit = BuildStackScenario(permanentStackStore, permanentStackStore, permanent: true,
+            out var permanentStackBuff, out var permanentStackRoot);
+        BuffHelper.ApplyBuff(permanentStackStore, permanentStackUnit, permanentStackUnit, new BuffSpec(
+            buffId: "event-stack-full", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 2,
+            onDuplicate: BuffRefreshBehavior.RefreshAndStack, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        permanentStackRoot.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(!permanentStackBuff.IsNull
+            && permanentStackBuff.GetComponent<BuffStacks>().current == 2
+            && TriggerChainRules.DepthOf(permanentStackBuff) == 0
+            && permanentStackStore.Query<CastInterruptedEvent>().Count == 1
+            && permanentStackStore.Query<CastInterruptedEvent>().Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "full permanent RefreshAndStack does not elevate existing buff depth");
+
+        var sameValueStore = new EntityStore();
+        var sameValueUnit = BuildStackScenario(sameValueStore, sameValueStore, permanent: true,
+            out _, out var sameValueRoot);
+        var sameValueBuff = BuffHelper.ApplyBuff(sameValueStore, sameValueUnit, sameValueUnit, new BuffSpec(
+            buffId: "event-same-value", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        BuffHelper.ApplyBuff(sameValueStore, sameValueUnit, sameValueUnit, new BuffSpec(
+            buffId: "event-same-value", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        sameValueRoot.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(!sameValueBuff.IsNull
+            && TriggerChainRules.DepthOf(sameValueBuff) == 0
+            && sameValueStore.Query<CastInterruptedEvent>().Count == 1
+            && sameValueStore.Query<CastInterruptedEvent>().Entities.First().GetComponent<TriggerEventMarker>().chainDepth == 0,
+            "permanent RefreshDuration with unchanged contribution does not elevate buff depth");
+
+        // 正向对照：有效叠层/贡献变化会提升链深
+        var positiveStore = new EntityStore();
+        var positiveUnit = Caster(positiveStore);
+        var positiveStackBuff = BuffHelper.ApplyBuff(positiveStore, positiveUnit, positiveUnit, new BuffSpec(
+            buffId: "event-positive-stack", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 2,
+            onDuplicate: BuffRefreshBehavior.AddStack, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        BuffHelper.ApplyBuff(positiveStore, positiveUnit, positiveUnit, new BuffSpec(
+            buffId: "event-positive-stack", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 2,
+            onDuplicate: BuffRefreshBehavior.AddStack, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        Check.That(!positiveStackBuff.IsNull
+            && positiveStackBuff.GetComponent<BuffStacks>().current == 2
+            && TriggerChainRules.DepthOf(positiveStackBuff) == TriggerChainRules.MaxDepth + 1,
+            "accepted AddStack elevates existing buff depth");
+
+        var positiveValueBuff = BuffHelper.ApplyBuff(positiveStore, positiveUnit, positiveUnit, new BuffSpec(
+            buffId: "event-positive-value", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 1f, duration: -1f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun));
+        BuffHelper.ApplyBuff(positiveStore, positiveUnit, positiveUnit, new BuffSpec(
+            buffId: "event-positive-value", icon: null, attrTypeId: AttributeHelper.Stun,
+            modifyType: ModifyType.Flat, value: 2f, duration: -1f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff | BuffTag.Control | BuffTag.Stun), TriggerChainRules.MaxDepth + 1);
+        Check.That(!positiveValueBuff.IsNull
+            && TriggerChainRules.DepthOf(positiveValueBuff) == TriggerChainRules.MaxDepth + 1,
+            "changed permanent contribution elevates existing buff depth");
+    }
+
+    /// <summary>核心事件：物品 / Buff / 技能生命周期广播与原因。</summary>
+    private static void CoreEventItemBuffAbility()
+    {
+        // 物品：拾取 -> 装备 -> 使用 -> 卸下落地
+        var itemStore = new EntityStore();
+        var owner = itemStore.CreateEntity(new Position(0f, 0f, 0f),
+            new ItemSlotContainer { maxSlots = 2 },
+            new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        var item = itemStore.CreateEntity();
+        ItemSpecBuilder.Create("event-item")
+            .Name("Event Item")
+            .Stack(1, 1)
+            .Usable(consumable: false)
+            .UseAbility(e => e.Heal(AbilityValue.Constant(10f)))
+            .BuildTo(item);
+        item.AddTag<ItemGroundTag>();
+        item.AddComponent(new Position(0f, 0f, 0f));
+        item.AddComponent(new ItemGroundVisual { model = "event.mdl" });
+        item.AddComponent(new ItemGroundPickRange { radius = 160f });
+
+        var itemRoot = new SystemRoot(itemStore);
+        itemRoot.Add(new ItemAttachWorkflowSystem());
+        itemRoot.Add(new ItemUseSystem());
+        itemRoot.Add(new ItemRemoveWorkflowSystem());
+
+        ItemHelper.EquipToUnit(item, owner, 0);
+        itemRoot.Update(new UpdateTick(0.01f, 0.01f));
+        Check.That(itemStore.Query<ItemPickedEvent>().Count == 1
+            && itemStore.Query<ItemEquippedEvent>().Count == 1,
+            "ground pickup and equip emit item events");
+        var picked = itemStore.Query<ItemPickedEvent>().Entities.First().GetComponent<ItemPickedEvent>();
+        var equippedEvent = itemStore.Query<ItemEquippedEvent>().Entities.First().GetComponent<ItemEquippedEvent>();
+        Check.That(picked.unit == owner && picked.item == item && picked.slotIndex == 0
+            && equippedEvent.unit == owner && equippedEvent.item == item && equippedEvent.slotIndex == 0,
+            "item picked/equipped events carry unit/item/slot");
+
+        // 被拒绝的装备/使用：不额外广播事件
+        var rejected = itemStore.CreateEntity(new ItemBase { name = "rejected" });
+        rejected.AddTag<ItemGroundTag>();
+        rejected.AddComponent(new Position(0f, 0f, 0f));
+        rejected.AddComponent(new ItemGroundVisual { model = "event.mdl" });
+        rejected.AddComponent(new ItemGroundPickRange { radius = 160f });
+        Check.That(!ItemHelper.EquipToUnit(rejected, owner, 0), "occupied slot rejects equip");
+        itemRoot.Update(new UpdateTick(0.01f, 0.02f));
+        Check.That(itemStore.Query<ItemPickedEvent>().Count == 1 && itemStore.Query<ItemEquippedEvent>().Count == 1,
+            "rejected equip emits no item pickup/equip event");
+
+        ItemHelper.RequestUse(owner, item);
+        itemRoot.Update(new UpdateTick(0.01f, 0.03f));
+        var used = itemStore.Query<ItemUsedEvent>();
+        Check.That(used.Count == 1 && used.Entities.First().GetComponent<ItemUsedEvent>().unit == owner
+            && used.Entities.First().GetComponent<ItemUsedEvent>().item == item,
+            "item use request emits item used event");
+
+        ItemHelper.RequestUse(owner, rejected);
+        itemRoot.Update(new UpdateTick(0.01f, 0.04f));
+        Check.That(itemStore.Query<ItemUsedEvent>().Count == 1, "invalid item use emits no event");
+
+        ItemHelper.UnequipToInventory(item);
+        Check.That(itemStore.Query<ItemUnequippedEvent>().Count == 1
+            && !itemStore.Query<ItemUnequippedEvent>().Entities.First().GetComponent<ItemUnequippedEvent>().dropped,
+            "unequip to inventory emits non-dropped event");
+
+        ItemHelper.DropToGround(item, 10f, 20f);
+        itemRoot.Update(new UpdateTick(0.01f, 0.05f));
+        var unequipped = itemStore.Query<ItemUnequippedEvent>();
+        Check.That(unequipped.Count == 2
+            && unequipped.Entities.Any(e => e.GetComponent<ItemUnequippedEvent>() is { dropped: true, slotIndex: 0 } evt
+                && evt.unit == owner && evt.item == item),
+            "drop emits unequipped event with dropped flag");
+
+        // Buff：主动移除 / 替换 / 清除 / 到期
+        var buffStore = new EntityStore();
+        var buffUnit = Caster(buffStore);
+        BuffHelper.AddTimedBuff(buffStore, buffUnit, buffUnit, "event-buff", AttributeHelper.Health,
+            ModifyType.Flat, 5f, 5f);
+        BuffHelper.RemoveBuff(buffUnit, "event-buff");
+        Check.That(buffStore.Query<BuffRemovedEvent>().Count == 1
+            && buffStore.Query<BuffRemovedEvent>().Entities.First().GetComponent<BuffRemovedEvent>().reason == BuffRemoveReason.Removed,
+            "remove buff emits removed reason");
+
+        BuffHelper.AddTimedBuff(buffStore, buffUnit, buffUnit, "event-buff-replace", AttributeHelper.Health,
+            ModifyType.Flat, 5f, 5f);
+        BuffHelper.ApplyBuff(buffStore, buffUnit, buffUnit, new BuffSpec(
+            buffId: "event-buff-replace", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 6f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.Replace, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.None, tickValue: 0f, kind: BuffKind.Attribute));
+        Check.That(buffStore.Query<BuffRemovedEvent>().Entities.Any(e => e.GetComponent<BuffRemovedEvent>().reason == BuffRemoveReason.Replaced),
+            "replace behavior emits replaced reason");
+
+        BuffHelper.ApplyBuff(buffStore, buffUnit, buffUnit, new BuffSpec(
+            buffId: "event-buff-purge", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 3f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.Debuff, tickValue: 0f, kind: BuffKind.Attribute));
+        BuffHelper.PurgeDebuffs(buffStore, buffUnit);
+        Check.That(buffStore.Query<BuffRemovedEvent>().Entities.Any(e => e.GetComponent<BuffRemovedEvent>().reason == BuffRemoveReason.Purged),
+            "purge emits purged reason");
+
+        var expireBuff = BuffHelper.AddTimedBuff(buffStore, buffUnit, buffUnit, "event-buff-expire",
+            AttributeHelper.Health, ModifyType.Flat, 1f, 5f);
+        expireBuff.AddTag<BuffExpired>();
+        var buffRoot = new SystemRoot(buffStore);
+        buffRoot.Add(new BuffExpireSystem());
+        buffRoot.Update(new UpdateTick(0.01f, 0.01f));
+        Check.That(buffStore.Query<BuffRemovedEvent>().Entities.Any(e => {
+                var evt = e.GetComponent<BuffRemovedEvent>();
+                return evt.reason == BuffRemoveReason.Expired && evt.buffId == "event-buff-expire" && evt.unit == buffUnit;
+            }),
+            "expire emits expired reason with target unit");
+
+        // 按来源批量回收 modifier 时，其中的 Buff 也要广播移除
+        var sourceBuffStore = new EntityStore();
+        var sourceBuffUnit = Caster(sourceBuffStore);
+        var sourceEntity = sourceBuffStore.CreateEntity();
+        BuffHelper.ApplyBuff(sourceBuffStore, sourceBuffUnit, sourceEntity, new BuffSpec(
+            buffId: "event-source-buff", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 4f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.None, tickValue: 0f, kind: BuffKind.Attribute));
+        ModifyHelper.RemoveModifiersFromSource(sourceEntity);
+        Check.That(sourceBuffStore.Query<BuffRemovedEvent>().Entities.Any(e => e.GetComponent<BuffRemovedEvent>() is
+            { reason: BuffRemoveReason.Removed, buffId: "event-source-buff" }),
+            "source modifier cleanup emits buff removed event");
+
+        // 技能：槽位装配 -> 公开 RemoveAbility 也必须走槽位事件与清理
+        var abilityStore = new EntityStore();
+        var abilityUnit = abilityStore.CreateEntity(new AbilitySlotContainer { maxSlots = 2 });
+        var ability = AbilityHelper.CreateAbility("event-ability", 1, null, abilityStore);
+        var abilityId = ability.Id;
+        AbilitySlotHelper.AttachAbilityToSlot(abilityUnit, ability, 0);
+        Check.That(abilityStore.Query<AbilityGrantedEvent>().Count == 1
+            && abilityStore.Query<AbilityGrantedEvent>().Entities.First().GetComponent<AbilityGrantedEvent>().unit == abilityUnit
+            && abilityStore.Query<AbilityGrantedEvent>().Entities.First().GetComponent<AbilityGrantedEvent>().ability.Id == abilityId,
+            "attach emits ability granted event");
+        var blockingAbility = AbilityHelper.CreateAbility("event-ability-blocked", 1, null, abilityStore);
+        Check.That(Throws<InvalidOperationException>(() =>
+                AbilitySlotHelper.AttachAbilityToSlot(abilityUnit, blockingAbility, 0)),
+            "occupied slot rejects ability attach");
+        Check.That(abilityStore.Query<AbilityGrantedEvent>().Count == 1,
+            "rejected ability attach emits no granted event");
+        AbilityHelper.RemoveAbility(ability);
+        Check.That(abilityStore.Query<AbilityRemovedEvent>().Count == 1
+            && abilityStore.Query<AbilityRemovedEvent>().Entities.First().GetComponent<AbilityRemovedEvent>().unit == abilityUnit
+            && abilityStore.Query<AbilityRemovedEvent>().Entities.First().GetComponent<AbilityRemovedEvent>().ability.Id == abilityId
+            && abilityUnit.GetComponent<AbilitySlotContainer>().currentCount == 0,
+            "public RemoveAbility on slotted ability emits removed event and releases slot");
+
+        // 非槽位技能移除不广播槽位技能事件
+        var nonSlotStore = new EntityStore();
+        var nonSlotUnit = nonSlotStore.CreateEntity();
+        var nonSlotAbility = AbilityHelper.CreateAbility("event-non-slot", 1, null, nonSlotStore);
+        nonSlotAbility.AddComponent(new AbilityOwner(nonSlotUnit));
+        AbilitySlotHelper.RemoveAllAbilities(nonSlotUnit);
+        Check.That(nonSlotStore.Query<AbilityRemovedEvent>().Count == 0,
+            "non-slot ability removal emits no slot ability event");
+    }
+
+    /// <summary>核心事件：单位入池/出池/复活事件与出生事件接线断言。</summary>
+    private static void CoreEventUnitLifecycle()
+    {
+        var store = new EntityStore();
+        var unit = store.CreateEntity(new UnitLifeState { isAlive = true, lifePhase = UnitLifecyclePhase.Alive });
+        Check.That(UnitHelper.RequestPool(unit), "unit enters pool");
+        Check.That(store.Query<UnitPooledEvent>().Count == 1
+            && store.Query<UnitPooledEvent>().Entities.First().GetComponent<UnitPooledEvent>().unit == unit,
+            "pool entry emits pooled event");
+        Check.That(UnitHelper.AcquirePooled(unit), "unit leaves pool");
+        Check.That(store.Query<UnitUnpooledEvent>().Count == 1
+            && store.Query<UnitUnpooledEvent>().Entities.First().GetComponent<UnitUnpooledEvent>().unit == unit,
+            "pool exit emits unpooled event");
+
+        var rebornUnit = store.CreateEntity(new UnitLifeState
+        {
+            isAlive = false,
+            lifePhase = UnitLifecyclePhase.RebornPending,
+            rebornTime = 0.1f
+        });
+        rebornUnit.AddComponent(new TimerTask
+        {
+            mode = TimerTaskMode.Once,
+            interval = 0.1f,
+            remaining = 0.1f,
+            owner = rebornUnit,
+            kind = TimerTaskKind.RebornWait,
+            triggerCount = 0,
+            maxTriggerCount = 1
+        });
+        var root = new SystemRoot(store);
+        root.Add(new TimerTaskSystem());
+        root.Update(new UpdateTick(0.05f, 0.05f));
+        root.Update(new UpdateTick(0.05f, 0.10f));
+        Check.That(store.Query<UnitRebornEvent>().Count == 1
+            && store.Query<UnitRebornEvent>().Entities.First().GetComponent<UnitRebornEvent>().unit == rebornUnit,
+            "reborn completion emits reborn event");
+
+        // 单位销毁回收属性上的 Buff 也广播 Removed
+        var disposeUnit = store.CreateEntity(new UnitLifeState
+        {
+            isAlive = false,
+            lifePhase = UnitLifecyclePhase.Disposing
+        });
+        BuffHelper.ApplyBuff(store, disposeUnit, disposeUnit, new BuffSpec(
+            buffId: "event-dispose-buff", icon: null, attrTypeId: AttributeHelper.Health,
+            modifyType: ModifyType.Flat, value: 2f, duration: 5f, maxStacks: 1,
+            onDuplicate: BuffRefreshBehavior.RefreshDuration, tickInterval: 0f, tickActionId: null,
+            tags: BuffTag.None, tickValue: 0f, kind: BuffKind.Attribute));
+        UnitHelper.CleanupFinalizeEntityDispose(disposeUnit);
+        Check.That(store.Query<BuffRemovedEvent>().Entities.Any(e => e.GetComponent<BuffRemovedEvent>() is
+            { reason: BuffRemoveReason.Removed, buffId: "event-dispose-buff" }),
+            "unit dispose emits buff removed event");
+
+        var createSource = CompilationTest.Read("War3Frame/Src/Systems/Native/UnitCreateNativeSystem.cs");
+        Check.That(createSource.Contains("new UnitBornEvent") && createSource.Contains("GameplayEvents.Emit"),
+            "native unit creation path emits born event");
+        Check.That(EventTypeRegistry.Get<UnitBornEvent>() != 0 && EventTypeRegistry.Get<UnitRebornEvent>() != 0,
+            "unit lifecycle events are registered");
+
+        var asyncRejected = false;
+        using (GameContext.EnterAsync())
+        {
+            try
+            {
+                GameplayEvents.Emit(store, new UnitPooledEvent { unit = unit }, unit, unit);
+            }
+            catch (InvalidOperationException)
+            {
+                asyncRejected = true;
+            }
+        }
+        Check.That(asyncRejected && store.Query<UnitPooledEvent>().Count == 1,
+            "GameplayEvents.Emit rejects Async context");
     }
 
     private static bool Throws<TException>(Action action) where TException : Exception

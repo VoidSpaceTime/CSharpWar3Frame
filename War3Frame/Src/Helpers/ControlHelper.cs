@@ -1,4 +1,6 @@
 ﻿using Friflo.Engine.ECS;
+using War3Frame.Components;
+using War3Frame.Src.Components;
 
 namespace War3Frame;
 
@@ -129,6 +131,45 @@ public static class ControlHelper
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// 读取当前生效控制属性上修改器携带的最大触发链深，供施法/引导被动打断继承。
+    /// </summary>
+    public static int GetCastInterruptChainDepth(Entity unit, bool includeSilence = false)
+    {
+        if (unit.IsNull)
+            return 0;
+
+        var max = 0;
+        foreach (var entry in ControlAttrs)
+        {
+            // 只统计真正会导致当前打断的控制类型：前摇/走位只看眩晕/击飞，引导额外看沉默。
+            if (entry.ControlType is not (ControlType.Stun or ControlType.CrackFly)
+                && !(includeSilence && entry.ControlType == ControlType.Silence))
+                continue;
+
+            // 属性被免疫/无敌压制或最终值未生效时不归因该控制类型。
+            if (GetEffectiveValue(unit, entry.AttrId) <= 0)
+                continue;
+
+            if (!AttributeHelper.TryGetAttr(unit, entry.AttrId, out var attr))
+                continue;
+
+            foreach (var link in attr.GetIncomingLinks<ModifyTarget>())
+            {
+                var modifier = link.Entity;
+                if (modifier.IsNull || !modifier.TryGetComponent<TriggerChain>(out var chain)
+                    || chain.depth <= max)
+                    continue;
+                // 只统计数据上实际有正贡献的修改器：无 ModifyValue 的 PureTag/Tick 实体与零/负贡献残留跳过。
+                if (!modifier.TryGetComponent<ModifyValue>(out var modifyValue) || modifyValue.value <= 0f)
+                    continue;
+                max = chain.depth;
+            }
+        }
+
+        return max;
     }
 
     /// <summary>

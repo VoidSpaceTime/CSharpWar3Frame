@@ -59,7 +59,7 @@ public class ModifyHelper
 
     /// <summary>移除来源的所有修改器</summary>
     // 以 source 为维度批量移除 modifier，适合 Buff/Item/Ability 卸载时回收贡献。
-    public static void RemoveModifiersFromSource(Entity source)
+    public static void RemoveModifiersFromSource(Entity source, int chainDepth = -1)
     {
         GameContext.RequireSync();
         var links = source.GetIncomingLinks<ModifySource>();
@@ -77,7 +77,13 @@ public class ModifyHelper
             toDelete.Add(modEntity);
         }
         foreach (var modifier in toDelete)
-            if (!modifier.IsNull) modifier.DeleteEntity();
+        {
+            if (modifier.IsNull)
+                continue;
+            if (modifier.TryGetComponent<Buff>(out _))
+                BuffHelper.EmitRemoved(modifier, BuffRemoveReason.Removed, default, chainDepth);
+            modifier.DeleteEntity();
+        }
 
         // 标记受影响属性需重算
         // 被移除 modifier 影响过的属性需要重新计算，避免面板和 native 同步读到旧值。

@@ -38,6 +38,30 @@ public struct UnitDiedEvent : IComponent
     public Entity source;
 }
 
+/// <summary>框架成功创建原生单位（写回 UnitNative）时广播一次。</summary>
+public struct UnitBornEvent : IComponent
+{
+    public Entity unit;
+}
+
+/// <summary>死亡复活等待完成并回到存活时广播一次。</summary>
+public struct UnitRebornEvent : IComponent
+{
+    public Entity unit;
+}
+
+/// <summary>单位成功进入单位池时广播一次。</summary>
+public struct UnitPooledEvent : IComponent
+{
+    public Entity unit;
+}
+
+/// <summary>单位从单位池取出并恢复存活时广播一次。</summary>
+public struct UnitUnpooledEvent : IComponent
+{
+    public Entity unit;
+}
+
 /// <summary>
 /// 单位复活/显隐原生请求。show=true 表示复位生命并显示（复活或出池），show=false 表示仅隐藏（入池）。
 /// 一次性副作用意图，由 Native 层消费后删除，不承载长期状态。

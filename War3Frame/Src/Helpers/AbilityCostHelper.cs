@@ -28,11 +28,20 @@ public static class AbilityCostHelper
     /// 扣除技能消耗。
     /// 按注册顺序逐项执行；单项不足则跳过该项（不扣成负数）。
     /// </summary>
-    public static void ApplyCost(Entity unit, Entity ability)
+    public static void ApplyCost(Entity unit, Entity ability, int chainDepth = 0)
     {
-        foreach (var entry in CostConditionRegistry.Entries)
+        // 消耗扣除期间公开当前链深，内置生命消耗致死后的 UnitDiedEvent 继承该深度。
+        var previous = CostConditionRegistry.SetCurrentChainDepth(chainDepth);
+        try
         {
-            entry.Deplete(unit, ability);
+            foreach (var entry in CostConditionRegistry.Entries)
+            {
+                entry.Deplete(unit, ability);
+            }
+        }
+        finally
+        {
+            CostConditionRegistry.SetCurrentChainDepth(previous);
         }
     }
 
