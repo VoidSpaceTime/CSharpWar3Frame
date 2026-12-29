@@ -51,7 +51,7 @@ public class ModifyHelper
         float value)
     {
         GameContext.RequireSync();
-        var attr = AttributeHelper.GetOrCreateAttr(unit, attrTypeId);
+        var attr = AttributeHelper.GetOrCreateContributionAttr(unit, attrTypeId);
         if (attr.IsNull) return null;
 
         return AddModifier(attr, source, type, value);

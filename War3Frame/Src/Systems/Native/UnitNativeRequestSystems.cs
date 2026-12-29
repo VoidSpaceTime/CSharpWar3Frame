@@ -31,8 +31,9 @@ public class UnitControlNativeSystem : QuerySystem<ControlStateNativeRequest>
     {
         Query.ForEachEntity((ref ControlStateNativeRequest request, Entity requestEntity) =>
         {
-            // 单位已销毁或非原生单位（无句柄缓存）：跳过副作用，仅清理请求。
-            if (!request.unit.TryGetComponent<UnitNative>(out var native))
+            // 单位已销毁、非原生单位或零句柄：跳过副作用，仅清理请求。
+            if (!request.unit.TryGetComponent<UnitNative>(out var native)
+                || native.unit is null || native.unit.Handle == System.IntPtr.Zero)
             {
                 requestEntity.DeleteEntity();
                 return;
@@ -48,7 +49,7 @@ public class UnitControlNativeSystem : QuerySystem<ControlStateNativeRequest>
                     break;
                 case ControlType.Root:
                 case ControlType.NoPath:
-                    JassApi.SetUnitPathing(native.unit, request.entered);
+                    JassApi.SetUnitPathing(native.unit, !request.entered);
                     break;
                 case ControlType.Pause:
                     JassApi.PauseUnit(native.unit, request.entered);

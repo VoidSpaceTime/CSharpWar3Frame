@@ -1,4 +1,5 @@
 using Friflo.Engine.ECS;
+using War3Frame.Components;
 using War3Frame.Helpers;
 
 namespace War3Frame;
@@ -145,6 +146,9 @@ public static class AbilityEffectHelper
 
         if (parentEffect.TryGetComponent<DamageEffectData>(out var damage))
             childEntity.AddComponent(damage);
+
+        if (parentEffect.TryGetComponent<ChainLightningEffectData>(out var chainLightning))
+            childEntity.AddComponent(chainLightning);
 
         if (parentEffect.TryGetComponent<HealEffectData>(out var heal))
             childEntity.AddComponent(heal);
@@ -299,6 +303,21 @@ public static class AbilityEffectHelper
                         buff = step.groundAreaCreate.buff,
                         periodicDamage = step.groundAreaCreate.periodicDamage,
                         reaction = step.groundAreaCreate.reaction
+                    });
+                    break;
+                case EffectStepKind.ChainLightning:
+                    effectEntity.AddComponent(new ChainLightningEffectData
+                    {
+                        damageValue = step.chainLightning.damage,
+                        fallbackDamage = step.chainLightning.fallbackDamage,
+                        damageType = step.chainLightning.damageType,
+                        damageSrc = step.chainLightning.damageSrc,
+                        maxJumps = step.chainLightning.maxJumps,
+                        decay = step.chainLightning.decay,
+                        radiusValue = step.chainLightning.radius,
+                        fallbackRadius = step.chainLightning.fallbackRadius,
+                        lightningCode = step.chainLightning.lightningCode,
+                        lightningDuration = step.chainLightning.lightningDuration
                     });
                     break;
                 case EffectStepKind.EffectVisual:

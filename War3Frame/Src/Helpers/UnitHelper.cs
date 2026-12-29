@@ -456,6 +456,7 @@ public static class UnitHelper
         }
 
         // ECS 终态清理顺序：先移除外围状态，再回收附属实体（光环/物品/技能/属性），最后删除单位本体。
+        ControlPresentationRegistry.ReleaseVisual(entity);
         AuraHelper.RemoveAllAuras(entity);
         DetachAndRecycleItems(entity);
         AbilitySlotHelper.RemoveAllAbilities(entity);

@@ -94,7 +94,7 @@ Native 特效矩阵 SHALL 表达 ECS 累计变换，重复同步不得重复应�
 
 ### Requirement: 无 1.27 函数的控制保持事件层响应
 
-对 `Locust`、`Invulnerable`、`Invisible`、`Sorcery`，以及没有单独原生函数的 `Root` 精确停步与 `CrackFly` 位移，系统 SHALL 继续发布既有的 `ControlStateChangedEvent`（`Pause` 合成位除外），且 MUST NOT 新增原生调用。已有的 `NoAttack`、`Hide`、`Root`/`NoPath` 的 `SetUnitPathing`、`Pause` 映射 SHALL 保持不变。
+对 `Locust`、`Invulnerable`、`Invisible`、`Sorcery`，以及没有单独原生函数的 `CrackFly` 位移，系统 SHALL 继续发布既有的 `ControlStateChangedEvent`（`Pause` 合成位除外），且 MUST NOT 新增原生调用。已有的 `NoAttack`、`Hide`、`Pause` 映射 SHALL 保持不变。`Root`/`NoPath` SHALL 在进入时关闭寻路（`SetUnitPathing(false)`）、解除时恢复（`SetUnitPathing(true)`）；`Root` 另由 `UnitNativeSystem` 的 MoveSpeed compare-sync 投影原生移速 0，解除后恢复 ECS `MoveSpeed` 或捕获的默认基线。`Pause` 合成位额外包含 `AttributeHelper.Freeze`（与 Stun 一致暂停单位）。
 
 #### Scenario: 空分支控制
 
@@ -105,6 +105,16 @@ Native 特效矩阵 SHALL 表达 ECS 累计变换，重复同步不得重复应�
 
 - **WHEN** `Silence` 的原生技能切换未能改变单位命令，但沉默属性有效值仍大于 0
 - **THEN** `ControlHelper.CanCast` 仍返回 false
+
+#### Scenario: Root 关闭寻路并投影移速
+
+- **WHEN** 单位进入 `Root` 控制后再解除
+- **THEN** 进入时调用 `SetUnitPathing(false)` 且原生移速投影为 0；解除时调用 `SetUnitPathing(true)` 并恢复 ECS `MoveSpeed` 或默认基线
+
+#### Scenario: 状态属性能力走独立投影
+
+- **WHEN** 单位的 `AttributeHelper.Invulnerable` 或 `AttributeHelper.Invisible` 最终值由 0 变正
+- **THEN** 由 `UnitAbilityProjectionNativeSystem` 投影原生 `Avul`/`W3FI`，不经 `ControlStateNativeRequest`；`ControlType.Invulnerable`/`ControlType.Invisible` 仍只发事件、不写原生
 
 ### Requirement: 原生生命法力上限与投影刻度一致
 框架管理的单位 SHALL 把原生生命与法力上限统一为 10000，使 `current/final × 10000` 的属性投影不被单位自带上限截断。

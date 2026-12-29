@@ -54,6 +54,7 @@ internal static class Program
         DomainRegression.Register(tests);
         GeneratorRegression.Register(tests);
         NativeProjectionRegression.Register(tests);
+        NativeCombatProjectionRegression.Register(tests);
         BuildRegression.Register(tests);
         LauncherLifecycleRegression.Register(tests);
         IntegrationRegression.Register(tests);

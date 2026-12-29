@@ -159,6 +159,22 @@ public static partial class AttributeHelper
         return CreateAttr(unit, typeId, baseValue);
     }
 
+    /// <summary>
+    /// 修改器/贡献路径获取属性：属性缺失时以 base=0 创建；MoveSpeed 首次贡献标记为等待 Native 基线回填，
+    /// 区分模板显式配置的 MoveSpeed=0（走 CreateAttr/GetOrCreateAttr 显式值，不打标）。
+    /// </summary>
+    public static Entity GetOrCreateContributionAttr(Entity unit, int typeId)
+    {
+        GameContext.RequireSync();
+        if (TryGetAttr(unit, typeId, out var attr))
+            return attr;
+
+        attr = CreateAttr(unit, typeId, 0f);
+        if (typeId == MoveSpeed && !attr.IsNull)
+            attr.AddTag<AutoCreatedMoveSpeedAttrTag>();
+        return attr;
+    }
+
     /// <summary>获取 entity 某属性的最终值</summary>
     // 直接读取最终值；用于再计算、同步和恢复等热路径。
     public static float GetFinalValue(Entity entity, int typeId)

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change add-core-gameplay-event-catalog. Update Purpose after archive.
+定义核心玩法生命周期事件目录：事件统一登记与清理、字段/单次广播与失败不广播约束，以及触发链深透传与 `MaxDepth` 防循环契约。
 
 ## Requirements
 

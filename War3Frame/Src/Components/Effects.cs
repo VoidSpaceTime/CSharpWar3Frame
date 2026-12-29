@@ -17,6 +17,8 @@ public enum EffectType
 public enum EffectAttachType
 {
     Head,
+    /// <summary>头顶上方挂点（眩晕/光环类特效常用，对应原生 attachment "overhead"）。</summary>
+    Overhead,
     Origin,
     Weapon,
     Chest,

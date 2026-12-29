@@ -30,14 +30,12 @@ public class AttackSimulationSystem : QuerySystem<UnitAttackedRequest>
 
     private readonly List<Entity> _resolved = new();
     private readonly List<RangedLaunch> _ranged = new();
-    private readonly HashSet<Entity> _chainHit = new();
 
     protected override void OnUpdate()
     {
         // 每轮开始先清空：上一轮若在结算中途抛异常，残留列表会重放并重复删除。
         _resolved.Clear();
         _ranged.Clear();
-        _chainHit.Clear();
 
         Query.ForEachEntity((ref UnitAttackedRequest request, Entity requestEntity) =>
         {
@@ -128,55 +126,27 @@ public class AttackSimulationSystem : QuerySystem<UnitAttackedRequest>
             ? chain
             : new AttackChainConfig { maxJumps = DefaultChainJumps, decay = DefaultChainDecay };
         var maxJumps = config.maxJumps < 1 ? 1 : config.maxJumps;
-        var decay = config.decay < 0f ? 0f : config.decay;
+        var decay = ChainLightningHelper.NormalizeDecay(config.decay);
         var range = AttributeHelper.GetFinalValue(attacker, AttributeHelper.AttackRange);
 
-        _chainHit.Clear();
-        var current = request.target;
-        for (var jump = 0; jump < maxJumps; jump++)
+        var targets = ChainLightningHelper.CollectTargets(attacker, request.target, maxJumps, range);
+        var store = attacker.Store ?? Game.Store;
+        var previous = attacker;
+        for (var jump = 0; jump < targets.Count; jump++)
         {
-            if (current.IsNull)
-                break;
-
-            _chainHit.Add(current);
+            var current = targets[jump];
             var damage = baseDamage * MathF.Pow(decay, jump);
-            if (damage <= 0f)
+            if (!float.IsFinite(damage) || damage <= 0f)
                 break;
 
             CreateDamage(attacker, current, damage, DamageSrc.Ranged);
-            if (jump + 1 >= maxJumps || range <= 0f || !current.TryGetComponent<Position>(out var pos))
-                break;
-
-            current = FindNextChainTarget(attacker, pos.x, pos.y, range);
-        }
-
-        _chainHit.Clear();
-    }
-
-    /// <summary>在圆心射程内选取尚未命中、距离最近的敌对单位。</summary>
-    private Entity FindNextChainTarget(Entity attacker, float x, float y, float radius)
-    {
-        var candidates = GroupHelper.FindInCircle(attacker, x, y, radius, TargetFilter.EnemyAlive);
-        Entity nearest = default;
-        var nearestDistSq = float.MaxValue;
-        foreach (var candidate in candidates)
-        {
-            if (candidate.IsNull || candidate == attacker || _chainHit.Contains(candidate))
-                continue;
-            if (!candidate.TryGetComponent<Position>(out var pos))
-                continue;
-
-            var dx = pos.x - x;
-            var dy = pos.y - y;
-            var distSq = dx * dx + dy * dy;
-            if (distSq < nearestDistSq)
+            if (!string.IsNullOrWhiteSpace(config.lightningCode))
             {
-                nearestDistSq = distSq;
-                nearest = candidate;
+                ChainLightningHelper.CreateVisual(store, previous, current, config.lightningCode,
+                    config.lightningDuration);
             }
+            previous = current;
         }
-
-        return nearest;
     }
 
     /// <summary>创建一条物理伤害请求，不在此处扣血。</summary>

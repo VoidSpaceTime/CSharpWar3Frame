@@ -1,5 +1,6 @@
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
+using War3Frame.Components;
 using War3Frame.Systems;
 using War3Frame.Systems.Native;
 
@@ -82,6 +83,9 @@ public class UnitNativeSystem : QuerySystem<UnitNative>, ITimedSystem
 
         Query.ForEachEntity((ref UnitNative native, Entity entity) =>
         {
+            if (native.unit is null || native.unit.Handle == IntPtr.Zero)
+                return;
+
             // 属性投影按 0..10000 归一化；首次见到该单位时统一原生上限，避免被单位自带上限截断。
             if (!entity.Tags.Has<UnitNativeScaleTag>())
             {

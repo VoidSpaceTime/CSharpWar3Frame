@@ -642,7 +642,7 @@ public static class BuffHelper
 
         // 获取对应的属性 Entity（普通 buff 贡献到该属性；DoT 以该属性作载体供反查/净化）。
         // 单位模板未声明该属性时自动创建 base=0 的属性实体，避免 buff 静默挂不上。
-        var attrEntity = AttributeHelper.GetOrCreateAttr(unit, spec.attrTypeId);
+        var attrEntity = AttributeHelper.GetOrCreateContributionAttr(unit, spec.attrTypeId);
         if (attrEntity.IsNull) return default;
 
         // 生成唯一实例 ID

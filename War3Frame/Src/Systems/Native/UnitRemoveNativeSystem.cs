@@ -1,5 +1,6 @@
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
+using War3Frame.Components;
 
 namespace War3Frame.Systems.Native;
 
@@ -54,8 +55,17 @@ public class UnitRemoveNativeSystem : QuerySystem<UnitLifeState>
             if (entity.IsNull)
                 continue;
 
-            if (entity.TryGetComponent<UnitNative>(out var native))
+            if (entity.TryGetComponent<UnitNative>(out var native)
+                && native.unit is not null && native.unit.Handle != System.IntPtr.Zero)
             {
+                // 销毁前收敛变形模型覆盖，避免保留脏模型状态；无有效句柄时保留 ECS 状态安全跳过。
+                if (entity.TryGetComponent<UnitFormNativeState>(out var form)
+                    && form.applied && !string.IsNullOrWhiteSpace(form.restoreModel))
+                {
+                    DzApi.DzSetUnitModel(native.unit, form.restoreModel);
+                }
+                entity.RemoveComponent<UnitFormState>();
+                entity.RemoveComponent<UnitFormNativeState>();
                 NativeEntityIndex.Unregister(native.unit);
                 // 配对规则：销毁原生对象前相邻注销句柄引用（AGENTS.md）。
                 HandleHelper.HandleRemove(native.unit);

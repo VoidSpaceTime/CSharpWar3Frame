@@ -1,5 +1,6 @@
 using Friflo.Engine.ECS;
 using Friflo.Engine.ECS.Systems;
+using War3Frame.Components;
 using War3Frame.Systems;
 using War3Frame.Library.Api;
 
@@ -31,7 +32,12 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
         _toDelete.Clear();
         Query.ForEachEntity(_collectEffect ??= (ref EffectBase _, Entity entity) =>
         {
-            if (!entity.HasComponent<EffectNative>())
+            if (entity.HasComponent<EffectNative>())
+                return;
+            // 创建前已挂销毁请求：不创建原生句柄，直接回收。
+            if (entity.HasComponent<EffectDestroyRequest>())
+                _toDelete.Add(entity);
+            else
                 _toCreate.Add(entity);
         });
 
@@ -159,12 +165,33 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
             return new JEffect();
 
         JEffect handle;
+        // 强制附着表现（如眩晕特效）：目标无 UnitNative 或零句柄时不回退为原点特效，也不调用原生。
+        if (entity.Tags.Has<RequireUnitAttachmentTag>())
+        {
+            if (effect.effectType != EffectType.Attach
+                || !entity.TryGetComponent<EffectAttachment>(out var requiredAttachment)
+                || requiredAttachment.target.IsNull
+                || !requiredAttachment.target.TryGetComponent<UnitNative>(out var requiredNative)
+                || requiredNative.unit is null
+                || requiredNative.unit.Handle == System.IntPtr.Zero)
+                return new JEffect();
+
+            handle = JassApi.AddSpecialEffectTarget(effect.model, requiredNative.unit,
+                GetAttachPointString(requiredAttachment.attachType));
+            if (handle.Handle == 0)
+                return new JEffect();
+            HandleHelper.HandleAdd(handle);
+            return handle;
+        }
+
         // 附着目标可能已在首次同步前被删除：不访问已删实体，按点特效创建。
         if (effect.effectType == EffectType.Attach &&
             entity.TryGetComponent<EffectAttachment>(out var attachment) &&
             !attachment.target.IsNull &&
             attachment.target.TryGetComponent<UnitNative>(out var unitNative))
         {
+            if (unitNative.unit is null || unitNative.unit.Handle == System.IntPtr.Zero)
+                return new JEffect();
             handle = JassApi.AddSpecialEffectTarget(effect.model, unitNative.unit,
                 GetAttachPointString(attachment.attachType));
             HandleHelper.HandleAdd(handle);
@@ -188,6 +215,7 @@ public class EffectNativeSystem : QuerySystem<EffectBase>, ITimedSystem
         return attachType switch
         {
             EffectAttachType.Head => "head",
+            EffectAttachType.Overhead => "overhead",
             EffectAttachType.Origin => "origin",
             EffectAttachType.Weapon => "weapon",
             EffectAttachType.Chest => "chest",

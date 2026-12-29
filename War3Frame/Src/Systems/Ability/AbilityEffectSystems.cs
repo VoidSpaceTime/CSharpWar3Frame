@@ -1655,6 +1655,8 @@ internal static class EffectSettlementHelper
             effectEntity.RemoveComponent<HealEffectData>();
         else if (settlementType == typeof(ApplyBuffData))
             effectEntity.RemoveComponent<ApplyBuffData>();
+        else if (settlementType == typeof(ChainLightningEffectData))
+            effectEntity.RemoveComponent<ChainLightningEffectData>();
         else if (settlementType == typeof(GroundAreaCreateData))
             effectEntity.RemoveComponent<GroundAreaCreateData>();
         else if (settlementType == typeof(EffectVisualData))
@@ -1671,6 +1673,7 @@ internal static class EffectSettlementHelper
         return effectEntity.HasComponent<DamageEffectData>() ||
                effectEntity.HasComponent<HealEffectData>() ||
                effectEntity.HasComponent<ApplyBuffData>() ||
+               effectEntity.HasComponent<ChainLightningEffectData>() ||
                effectEntity.HasComponent<GroundAreaCreateData>() ||
                effectEntity.HasComponent<EffectVisualData>() ||
                effectEntity.HasComponent<AreaSearchData>() ||

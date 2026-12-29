@@ -345,6 +345,38 @@ public sealed class EffectChainBuilder
     }
 
     /// <summary>
+    /// 追加闪电链步骤：主目标起跳，按 maxJumps/decay 结算伤害并请求原生连线。
+    /// </summary>
+    public EffectChainBuilder ChainLightning(EffectValueSpec damage, DamageType damageType = DamageType.Magical,
+        DamageSrc damageSrc = DamageSrc.Skill, int maxJumps = 4, float decay = 0.85f,
+        EffectValueSpec radius = default, float fallbackRadius = 0f,
+        string lightningCode = "", float lightningDuration = 0.2f)
+    {
+        _spec.steps.Add(EffectStepSpec.ChainLightning(new ChainLightningEffectStepSpec
+        {
+            damage = damage,
+            fallbackDamage = 0f,
+            damageType = damageType,
+            damageSrc = damageSrc,
+            maxJumps = maxJumps,
+            decay = decay,
+            radius = radius,
+            fallbackRadius = fallbackRadius,
+            lightningCode = lightningCode,
+            lightningDuration = lightningDuration
+        }));
+        return this;
+    }
+
+    public EffectChainBuilder ChainLightning(AbilityValue damage, DamageType damageType = DamageType.Magical,
+        DamageSrc damageSrc = DamageSrc.Skill, int maxJumps = 4, float decay = 0.85f,
+        AbilityValue radius = default, string lightningCode = "", float lightningDuration = 0.2f)
+    {
+        return ChainLightning(damage.EffectValue, damageType, damageSrc, maxJumps, decay,
+            radius.EffectValue, 0f, lightningCode, lightningDuration);
+    }
+
+    /// <summary>
     /// 为最近追加的弹道步骤配置到达后的嵌套效果链。
     /// </summary>
     public EffectChainBuilder OnProjectileArrive(Func<EffectChainBuilder, EffectChainBuilder> configure)

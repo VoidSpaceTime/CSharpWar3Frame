@@ -61,6 +61,10 @@ public struct AttackChainConfig : IComponent
 {
     public int maxJumps;
     public float decay;
+    /// <summary>原生闪电四字码；为空时不创建闪电连线。</summary>
+    public string? lightningCode;
+    /// <summary>闪电连线持续时间（秒）；<=0 使用默认 0.2。</summary>
+    public float lightningDuration;
 }
 
 public struct UnitBase : IComponent
@@ -93,6 +97,13 @@ public struct UnitNativeSyncSnapshot : IComponent
 {
     public UnitNativeSyncEntry entry0;
     public UnitNativeSyncEntry entry1;
+    public UnitNativeSyncEntry entry2;
+
+    /// <summary>无 MoveSpeed 属性时捕获的原生默认移速基线。</summary>
+    public float moveSpeedBaseline;
+
+    /// <summary>是否已捕获移速基线。</summary>
+    public bool moveSpeedBaselineCaptured;
 }
 
 /// <summary>

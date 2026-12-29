@@ -108,6 +108,13 @@ public struct ControlStateChangedEvent : IComponent
     public bool entered;
 }
 
+/// <summary>单位当前控制附着特效引用（由控制表现配置创建，退出/销毁时施加 EffectDestroyRequest）。</summary>
+public struct ControlVisualAttachment : IComponent
+{
+    /// <summary>附着特效实体；空表示当前无控制视觉。</summary>
+    public Entity effect;
+}
+
 /// <summary>
 /// 控制状态原生副作用请求（一次性意图，Native 系统消费后删除）。
 /// entered=true 时开启对应原生能力（如 PauseUnit），false 时恢复。

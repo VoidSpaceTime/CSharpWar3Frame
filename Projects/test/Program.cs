@@ -50,6 +50,8 @@ public static partial class Bootstrap
         Console.WriteLine($"War3Frame client log: {logPath}");
 
         Console.WriteLine($"War3 test client started. isAot: {isAot}");
+        // 手动验证模式：跳过自动探针/切片，改用数字键驱动原生战斗投影观察场景。
+        var manualProbe = Environment.GetEnvironmentVariable("WAR3FRAME_MANUAL_PROBE") == "1";
 
         // 消费者程序集的组件类型必须在 ECSInit 的 schema 初始化之前注册（AOT 路径）。
         global::War3Frame.Generated.ProjectSchemaRegistration.Register();
@@ -66,7 +68,10 @@ public static partial class Bootstrap
         DamagePipelineValidationScenario.Initialize(JassApi.Player(0));
         CastValidationScenario.Initialize(JassApi.Player(0));
         SkillPointUpgradeScenario.Initialize(JassApi.Player(0));
-        MultiplayerProbeScenario.Register(JassApi.Player(0));
+        if (manualProbe)
+            NativeCombatManualScenario.Register();
+        else
+            MultiplayerProbeScenario.Register(JassApi.Player(0));
 
         // 场景更新挂到框架每 tick 扩展点；主计时器由 War3Init 统一启动，入口不再自建计时器。
         Game.Tick += _ => ItemCompanionAbilityValidationScenario.Update();
@@ -75,26 +80,36 @@ public static partial class Bootstrap
 
         Game.War3Init();
         Console.WriteLine($"UI sync activate: {UISyncBridge.IsPrefixRegistered("wft")}");
-        MultiplayerProbeScenario.AttachRoot();
-        GameplayVerticalSliceScenario.Register();
+        if (manualProbe)
+        {
+            NativeCombatManualScenario.AttachRoot();
+        }
+        else
+        {
+            MultiplayerProbeScenario.AttachRoot();
+            GameplayVerticalSliceScenario.Register();
+        }
 
-        var func = War3.GetNativeFunction("CreateTimer");
         var p0 = JassApi.Player(0);
-        Console.WriteLine($"玩家 = {p0.Handle}");
-        Console.WriteLine($"hfoo = {JassApi.C2I("hfoo")}");
+        if (!manualProbe)
+        {
+            var func = War3.GetNativeFunction("CreateTimer");
+            Console.WriteLine($"玩家 = {p0.Handle}");
+            Console.WriteLine($"hfoo = {JassApi.C2I("hfoo")}");
 
-        var p1 = JassApi.Player(1);
-        var unit = JassApi.CreateUnit(p0, JassApi.C2I("hfoo"), 0, 0, 270);
-        var unit1 = JassApi.CreateUnit(p1, JassApi.C2I("hfoo"), 0, 0, 270);
+            var p1 = JassApi.Player(1);
+            var unit = JassApi.CreateUnit(p0, JassApi.C2I("hfoo"), 0, 0, 270);
+            var unit1 = JassApi.CreateUnit(p1, JassApi.C2I("hfoo"), 0, 0, 270);
 
-        Console.WriteLine($"创建单位 = {unit.Handle}");
-        // 客户端验证点（fix-handle-ref-fastcall）：登记/注销句柄后引用计数应为 N -> N+1 -> N。
-        var refBefore = War3.GetHandleReference(unit.Handle);
-        HandleHelper.HandleAdd(unit);
-        var refAdded = War3.GetHandleReference(unit.Handle);
-        HandleHelper.HandleRemove(unit);
-        Console.WriteLine($"handle ref: {refBefore} -> {refAdded} -> {War3.GetHandleReference(unit.Handle)}");
-        RegisterPlayerChart();
+            Console.WriteLine($"创建单位 = {unit.Handle}");
+            // 客户端验证点（fix-handle-ref-fastcall）：登记/注销句柄后引用计数应为 N -> N+1 -> N。
+            var refBefore = War3.GetHandleReference(unit.Handle);
+            HandleHelper.HandleAdd(unit);
+            var refAdded = War3.GetHandleReference(unit.Handle);
+            HandleHelper.HandleRemove(unit);
+            Console.WriteLine($"handle ref: {refBefore} -> {refAdded} -> {War3.GetHandleReference(unit.Handle)}");
+            RegisterPlayerChart();
+        }
 
         void RegisterPlayerChart()
         {

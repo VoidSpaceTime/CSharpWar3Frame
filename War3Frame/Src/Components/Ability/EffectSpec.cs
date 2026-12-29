@@ -90,6 +90,7 @@ public enum EffectStepKind
     Projectile,
     LineSearch,
     GroundAreaCreate,
+    ChainLightning,
     EffectVisual
 }
 
@@ -139,6 +140,7 @@ public struct EffectStepSpec
     public ProjectileEffectStepSpec projectile;
     public LineSearchEffectStepSpec lineSearch;
     public GroundAreaCreateEffectStepSpec groundAreaCreate;
+    public ChainLightningEffectStepSpec chainLightning;
     public EffectVisualStepSpec effectVisual;
 
     public static EffectStepSpec Damage(DamageEffectStepSpec damage)
@@ -201,6 +203,15 @@ public struct EffectStepSpec
         {
             kind = EffectStepKind.GroundAreaCreate,
             groundAreaCreate = groundAreaCreate
+        };
+    }
+
+    public static EffectStepSpec ChainLightning(ChainLightningEffectStepSpec chainLightning)
+    {
+        return new EffectStepSpec
+        {
+            kind = EffectStepKind.ChainLightning,
+            chainLightning = chainLightning
         };
     }
 
@@ -298,6 +309,21 @@ public struct GroundAreaCreateEffectStepSpec
     public AuraPayload buff;
     public GroundAreaPeriodicDamageData periodicDamage;
     public GroundAreaReactionData reaction;
+}
+
+/// <summary>闪电链效果步骤：主目标起跳，按跳数与衰减结算伤害并请求原生连线。</summary>
+public struct ChainLightningEffectStepSpec
+{
+    public EffectValueSpec damage;
+    public float fallbackDamage;
+    public DamageType damageType;
+    public DamageSrc damageSrc;
+    public int maxJumps;
+    public float decay;
+    public EffectValueSpec radius;
+    public float fallbackRadius;
+    public string lightningCode;
+    public float lightningDuration;
 }
 
 public struct ProjectileEffectStepSpec

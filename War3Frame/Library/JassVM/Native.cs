@@ -348,6 +348,10 @@ namespace War3Frame
                             case nint v:
                                 values[i] = Convert.ToInt32(v);
                                 break;
+                            // YDApi 等包装直接把 JHandle 派生对象作为实参传入，统一取其原生句柄。
+                            case JHandle v:
+                                values[i] = Convert.ToInt32(v.Handle);
+                                break;
                             case float v:
                                 floats[i] = v;
                                 values[i] = (int)(floatPtr + i);
@@ -401,6 +405,10 @@ namespace War3Frame
                                 break;
                             case nint v :
                                 values[i] = Convert.ToInt32(v);
+                                break;
+                            // YDApi 等包装直接把 JHandle 派生对象作为实参传入，统一取其原生句柄。
+                            case JHandle v:
+                                values[i] = Convert.ToInt32(v.Handle);
                                 break;
                             case float v:
                                 floats[i] = v;

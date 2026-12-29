@@ -28,6 +28,16 @@ public static partial class AttributeHelper
     // 视野属性
     public static readonly int SightRange = Register("SightRange");             // 日间视野
     public static readonly int NightSightRange = Register("NightSightRange");   // 夜间视野
+    /// <summary>昼夜视野加成（像素，可正可负）；Native 层按中点远离零四舍五入（±0.5→±1）并限制 ±16665 后映射 AIsi 梯度能力。</summary>
+    public static readonly int SightBonus = Register("SightBonus");
+    /// <summary>显隐/反隐侦测半径；&lt; 50 视为无侦测（0），&gt;= 50 四舍五入到 100 档并封顶 2000。</summary>
+    public static readonly int DetectRange = Register("DetectRange");
+
+    // 原生能力投影状态属性（不在 ControlAttrs 表中）
+    /// <summary>隐身状态（&gt; 0 生效）。</summary>
+    public static readonly int Invisible = Register("Invisible");
+    /// <summary>冻结/时间停止表现（&gt; 0 生效，投影模型时间缩放 0 与可选着色）。</summary>
+    public static readonly int Freeze = Register("Freeze");
 
     // 移动属性
     public static readonly int MoveSpeed = Register("MoveSpeed");               // 移动速度

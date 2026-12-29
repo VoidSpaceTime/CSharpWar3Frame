@@ -70,6 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - 日志：每个客户端写 `%TEMP%\war3frame-client-<pid>.log`。
 - 垂直切片：`Projects/test/Scripts/Process/GameplayVerticalSliceScenario.cs` 在客户端自动运行，日志出现 `SLICE PASS ...` 与 `SLICE DONE PASS`（覆盖模板单位→移动→施法/引导伤害→Buff→死亡/复活→入池→物品装备/使用→UI 点击/键盘注入）。
 - 双客户端同步探针：`MultiplayerProbeScenario.cs` 使用前缀 `mpv`。两个客户端进入 `War3Frame Test` 的同一 LAN 房间后各按一次 `A`，两端日志应出现相同顺序的 `MPV-SEND` / `MPV-RECV` 与 `digest`（`key|<player>|<seq>`）。
+- 手动原生投影观察：设置环境变量 `WAR3FRAME_MANUAL_PROBE=1` 后执行 `run test -b`，跳过自动探针/切片，场景 `NativeCombatManualScenario.cs` 在窗口化客户端中用数字键切换效果（`1` 眩晕、`2` 定身、`3` 缴械、`4` 闪电链、`5` 变形+缴械、`6` 隐身、`7` 显隐、`8` 视野、`9` 无敌、`0` 冻结，再按解除），每次按键写入 `MNP` 日志并在聊天区提示；验证完成后关闭客户端并清理临时地图/日志。
 - 真实输入验证注意：启动前确保没有残留 `war3.exe`；按 `Enter` 打开聊天框时按键会被预期过滤（`DzIsChatBoxOpen`）；游戏失焦会暂停导致日志停止更新。验证完成后关闭客户端并清理临时日志/地图。
 - 键盘 `UIInput.EnableKeyEvents` 默认关闭；需要键盘的项目在 `War3Init` 前设为 `true`。`Projects/test` 的探针/切片场景已开启。
 
@@ -84,6 +85,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - UI 输入：键盘与指针/移动/滚轮/缩放事件均通过真实 trigger + 字符串函数名版原生 API（`DzTriggerRegisterKeyEvent` / `MouseEvent` / `MouseMoveEvent` / `MouseWheelEvent` / `WindowResizeEvent`）注册，具名 JASS 回调，`sync=false`；回调只入队，Async tick `UIInput.Pump` 派发、`UIInput.ProjectAll` 投影。
 - 快捷键命令：`HotkeyHelper.Register(new HotkeyKey(UIKey.Q, HotkeyModifiers.Control), commandId, ctx => ...)` 注册命令（所有客户端需注册相同 commandId）；本地按键只发送 `hky` 同步消息 `hotkey|player|commandId`，处理器在所有客户端同步 tick 执行；键位纯本地，`Rebind(commandId, key, HotkeyConflictPolicy.Reject/Swap)`、`ResetKeymap/ResetAllKeymaps`、`TryGetKey/TryGetCommand`、`ExportKeymap/ImportKeymap`（快照由地图自行保存）、`BeginCapture/CancelCapture`（捕获组合键，单独 Esc 取消）、`ResetModifiers`（清理失焦残留修饰键）。
 - 核心玩法事件：除既有伤害/治疗/Buff 应用/控制/攻击/死亡/升级/技能升级/弹道过期/光环进出外，新增施法（Started/Committed/Finished/Interrupted）、物品（Picked/Equipped/Unequipped/Used）、单位（Born/Reborn/Pooled/Unpooled）、Buff 移除（Expired/Removed/Replaced/Purged）、槽位技能（Granted/Removed）共 15 个事件；均由确定性 ECS 流程产生、注册到 `EventTypeRegistry`、挂 `TriggerEventMarker` 并由 `EventCleanupSystem` 清理，可用 `TriggerSpec` 条件/动作监听；触发动作驱动的施法与 Buff 事件透传 `chainDepth` 并受 `TriggerChainRules.MaxDepth` 限制。
+- 原生战斗投影：`ControlPresentationRegistry.Configure(ControlType.Stun, model, attachPoint)` 配置眩晕附着特效（挂点支持 `EffectAttachType.Overhead`→`overhead` 等；复用 `EffectNativeSystem` 句柄管理，未配置/无有效 `UnitNative` 不创建）；`Root/NoPath` 进入关闭寻路、解除恢复，`UnitMoveSpeedNativeSystem`（order 47，位于属性/控制之后）投影移速 0 并在解除后恢复 ECS `MoveSpeed` 或捕获的默认基线（Buff/ModifyHelper/物品首建 `MoveSpeed` 自动回填基线）；`ChainLightningHelper` + `ChainLightning(...)` 效果步骤在 ECS 选敌衰减，`LightningNativeSystem` 唯一创建/销毁 `AddLightningEx` 句柄并校验端点；`UnitFormHelper.Apply(unit, model, restoreModel, source)` 写 `UnitFormState`，`UnitFormLifecycleSystem` 清理失效来源，`UnitFormNativeSystem` 用 `DzSetUnitModel` 切换/恢复（`restoreModel` 必填），原生 Remove 前恢复；缴械沿用 `NoAttack` → `DzUnitDisableAttack`。
+- 能力型原生投影：`UnitAbilityProjectionNativeSystem`（order 49）按属性 compare-sync 切换原生能力——`Invisible` → `W3FI`（`Apiv` 派生隐身）、`Invulnerable` → 标准 `Avul`（仅移除投影自己添加的实例，单位模板自带的 `Avul` 不动）、`DetectRange` → `W3C0..W3CJ`（`Adts` 显隐/反隐，`<50` 视为无侦测，`>=50` 四舍五入到 100 档并封顶 2000）、`SightBonus` → `W3A*/W3B*`（`AIsi` 视野加/减梯度，`AwayFromZero` 四舍五入、每档最多一次、可表达 ±16665，按档位位图差量同步）；`Freeze` → `SetUnitTimeScale(0)` 并在解除恢复 `1`，可选 `UnitFreezeTint` 组件写入 `SetUnitVertexColor`（解除恢复白色），同时并入 `Pause` 合成（与 Stun 一致不可行动）。能力增删失败不推进状态并逐帧重试，每秒核对目标仍生效的已应用能力是否被原生重置清除并补回，投影状态绑定 `UnitNative` 句柄（换绑后重新对账，换绑前旧句柄应由生命周期路径销毁）。自定义能力对象数据由项目 `w3x/table/ability.ini` 提供（`Projects/demo`、`Projects/test` 已内置，`new` 创建的项目从 demo 复制）。
 - 构建：统一 `obj` 打包；发布路径支持含空格/分号/逗号/百分号；非 ASCII 构建目录使用 8.3 短路径（不可用时回退原路径）；`callback` 模块路径由 `NativePath.Shorten` 处理。
 
 ## 已知限制
@@ -96,6 +99,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File eng/ci.ps1                  
 - 性能基线为 SDK 微基准，不含原生渲染/网络耗时，且受本机负载影响。
 - 未做多人同图完整玩法与真实网络环境回归；键盘/鼠标输入依赖客户端焦点状态（失焦暂停/聊天框过滤）。
 - 文档中的路径/资源（`Vendor/assets`、`.temp`、`C:/Games/xlik/assets`）为机器相关，不入库。
+- 能力型原生投影依赖项目自带 `w3x/table/ability.ini` 中的 `W3FI`/`W3A*`/`W3B*`/`W3C*` 自定义能力；旧项目缺少该文件时隐身/显隐/视野投影不会生效（无报错，`UnitAddAbility` 对未定义 rawcode 无效），需从 `Projects/demo/w3x/table/ability.ini` 复制。冻结把时间缩放恢复为默认 `1`、顶点色恢复为白色 `255,255,255,255`，不保留单位原有自定义时间缩放/着色；冻结期间修改 `UnitFreezeTint` 不会热更新着色。隐身/显隐/视野/无敌投影均需真实客户端确认表现（SDK 回归只验证能力开关调用序列）。变形连续覆盖（旧来源失效或 `Clear` 后尚未经 Native 收尾的窗口）沿用首次投影的 `restoreModel` 基线，新传入的恢复值不改变基线；需要重置基线时先 `Clear` 并等待一次 Native 收尾。`UnitNative` 句柄换绑时旧句柄不再由能力投影维护，须由生命周期路径先销毁旧句柄。
 
 ## 当前验证状态（生产就绪清单）
 

@@ -63,6 +63,19 @@ internal static class JassVmNativeArgsRegression
             rejectedDouble = true;
         }
         Check.That(rejectedDouble, "double 参数应抛 InvalidCastException");
+
+        // JHandle 派生实参（YDApi 等包装直接传对象）：必须取原生句柄值进入槽位。
+        _lastStubArgs = null;
+        var handleEffect = new JEffect(0x1234);
+        var resultHandle = War3.CallNative<int>(Stub13Address(),
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, handleEffect);
+        Check.That(resultHandle == 0x1234 && _lastStubArgs is not null && _lastStubArgs[12] == 0x1234,
+            $"JHandle 参数应取句柄值，实际 result={resultHandle}");
+
+        _lastStubArgs = null;
+        War3.CallNative(StubVoid1Address(), new JEffect(0x2345));
+        Check.That(_lastStubArgs is not null && _lastStubArgs.SequenceEqual(new[] { 0x2345 }),
+            "void 重载同样按 JHandle 句柄传参");
     }
 
     private static object[] ToObjects(int[] values)
@@ -79,6 +92,17 @@ internal static class JassVmNativeArgsRegression
     /// <summary>取 16 槽托管 cdecl 桩的地址，经 CallNative 分发。</summary>
     private static unsafe nint Stub16Address()
         => (nint)(delegate* unmanaged[Cdecl]<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int>)&Stub16;
+
+    /// <summary>取单槽 void cdecl 桩地址，用于验证 void 重载的 JHandle 封送。</summary>
+    private static unsafe nint StubVoid1Address()
+        => (nint)(delegate* unmanaged[Cdecl]<int, void>)&StubVoid1;
+
+    /// <summary>单槽 cdecl 桩：记录收到的参数。</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void StubVoid1(int a)
+    {
+        _lastStubArgs = new[] { a };
+    }
 
     /// <summary>13 槽 cdecl 桩：记录槽序并回传最后一个槽。</summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
